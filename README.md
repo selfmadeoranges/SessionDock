@@ -23,6 +23,32 @@ powershell -ExecutionPolicy Bypass -File scripts\install-plugin.ps1
 
 설치한 뒤 Stream Dock의 동작 목록에서 SessionDock 분류의 "세션 키"를 키에 끌어다 놓는다.
 
+설치 스크립트는 Claude Code hook 기록기도 `%LOCALAPPDATA%\SessionDock\hook`에 설치한다. Stream Dock 플러그인 폴더와 따로 두어서 플러그인을 다시 설치해도 hook이 깨지지 않는다.
+
+## Claude Code hook 설정
+
+완료와 중단을 가리려면 `~/.claude/settings.json`에 기록기 hook을 걸어야 한다. 아래 묶음을 각 이벤트 배열에 덧붙인다. 기존 항목은 그대로 둔다.
+
+| 이벤트 | matcher |
+|---|---|
+| `UserPromptSubmit` | 없음 |
+| `PermissionRequest` | `*` |
+| `PreToolUse` | `AskUserQuestion` |
+| `Stop` | 없음 |
+| `StopFailure` | 없음 |
+
+```json
+{
+  "type": "command",
+  "command": "C:/Users/<사용자>/AppData/Local/SessionDock/hook/SessionDock.Hook.exe",
+  "args": [],
+  "async": true,
+  "timeout": 10
+}
+```
+
+기록기는 `%LOCALAPPDATA%\SessionDock\claude-hook-events.jsonl`에 시각, 세션 id, 이벤트 이름, 도구 이름만 남긴다. 도구가 끝날 때마다 뜨는 hook(`PostToolUse`)은 걸지 않는다. 이유는 ADR 0002에 있다.
+
 ## 세션 전용 페이지 만들기
 
 1. Stream Dock에서 세션을 띄울 새 페이지를 하나 만든다.
@@ -33,11 +59,14 @@ powershell -ExecutionPolicy Bypass -File scripts\install-plugin.ps1
 
 ## 키에 보이는 세션
 
-- 지금 열려 있거나 최근에 쓴 Claude Code 세션(데스크톱 앱 Code 탭, 터미널)이 칸마다 하나씩 보인다. 하위 세션도 각자 칸을 받는다.
+- 지금 열려 있거나 최근에 쓴 Claude Code 세션(데스크톱 앱 Code 탭, 터미널)과 Codex 세션(ChatGPT 앱, VS Code 확장, 터미널)이 칸마다 하나씩 보인다. 하위 세션도 각자 칸을 받고, 서브에이전트와 예약 작업은 칸을 받지 않는다.
 - 플러그인이 시작될 때 빈 칸은 보관하지 않은 세션으로 최근 활동 순으로 채운다.
 - 새 세션이 생기거나 칸 밖의 세션이 작업을 시작하면 빈 칸에 들어간다. 빈 칸이 없으면 마지막 활동이 가장 오래된 대기 세션을 밀어낸다.
 - 한번 칸을 얻은 세션은 밀려나거나 삭제되기 전까지 자리를 옮기지 않는다. 세션 프로세스가 끝나도 대기로 남는다.
-- 턴이 진행되는 동안 분홍으로 1초 주기로 깜빡이고, 끝나면 대기로 돌아간다. 완료(초록)와 입력 필요(노랑) 표시는 아직 없다.
+- 턴이 진행되는 동안 분홍으로 1초 주기로 깜빡이고(작업중), 응답이 끝나면 초록으로 켜진다(완료).
+- Claude 세션이 권한 승인이나 질문의 답을 기다리면 노랑으로 0.4초 주기로 빠르게 깜빡인다(입력 필요). 승인하거나 답하면 바로 분홍으로 돌아간다. Codex 세션은 입력 필요를 표시하지 않는다.
+- Esc로 작업을 중단하면 3초쯤 뒤 어두운 대기로 바뀐다.
+- 완료 표시를 지우는 확인(키 누르기, 앱에서 열어 보기)은 아직 없다.
 
 ## 기기 없이 키 모습 보기
 

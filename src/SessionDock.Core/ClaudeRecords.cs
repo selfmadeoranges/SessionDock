@@ -13,11 +13,15 @@ internal sealed record ClaudeProcessRecord(
     string Status,
     string Cwd,
     string? Name,
-    long UpdatedAt)
+    long UpdatedAt,
+    long StatusUpdatedAt)
 {
-    public bool IsInteractive => Kind == "interactive";
+    // status 값: "busy"(턴 진행 중), "waiting"(권한 승인이나 질문의 답을 기다림), "idle"(턴이 끝남).
+    // "waiting"은 처음 조사 때 보이지 않았고, 사람을 기다리는 동안에만 나타난다(2026-11-26 확인).
+    public const string BusyStatus = "busy";
+    public const string WaitingStatus = "waiting";
 
-    public bool IsBusy => Status == "busy";
+    public bool IsInteractive => Kind == "interactive";
 
     /// <summary>
     /// 데스크톱 앱 세션은 Code 탭 메타데이터와 같은 local_ id로, 터미널 세션은 CLI 세션 id로 묶는다.
@@ -46,7 +50,38 @@ internal sealed record ClaudeProcessRecord(
             JsonFields.String(root, "status") ?? "",
             JsonFields.String(root, "cwd") ?? "",
             JsonFields.String(root, "name"),
-            JsonFields.Int64(root, "updatedAt"));
+            JsonFields.Int64(root, "updatedAt"),
+            JsonFields.Int64(root, "statusUpdatedAt"));
+    }
+}
+
+/// <summary>
+/// hook 기록기(SessionDock.Hook)가 이벤트 파일에 남긴 한 줄. 필드 이름은 Claude Code hook 입력과 같고,
+/// time은 기록기가 시작된 시각(밀리초)이다.
+/// </summary>
+internal sealed record ClaudeHookEvent(long Time, string CliSessionId, string EventName, string? ToolName)
+{
+    public static ClaudeHookEvent? Parse(string line)
+    {
+        using JsonDocument? document = JsonFields.ParseObject(line);
+        if (document == null)
+        {
+            return null;
+        }
+
+        JsonElement root = document.RootElement;
+        string? sessionId = JsonFields.String(root, "session_id");
+        string? eventName = JsonFields.String(root, "hook_event_name");
+        if (string.IsNullOrEmpty(sessionId) || string.IsNullOrEmpty(eventName))
+        {
+            return null;
+        }
+
+        return new ClaudeHookEvent(
+            JsonFields.Int64(root, "time"),
+            sessionId,
+            eventName,
+            JsonFields.String(root, "tool_name"));
     }
 }
 
@@ -55,6 +90,7 @@ internal sealed record ClaudeProcessRecord(
 /// </summary>
 internal sealed record ClaudeMetadataRecord(
     string SessionId,
+    string? CliSessionId,
     string? Title,
     string? OriginCwd,
     string? Cwd,
@@ -78,6 +114,7 @@ internal sealed record ClaudeMetadataRecord(
 
         return new ClaudeMetadataRecord(
             sessionId,
+            JsonFields.String(root, "cliSessionId"),
             JsonFields.String(root, "title"),
             JsonFields.String(root, "originCwd"),
             JsonFields.String(root, "cwd"),

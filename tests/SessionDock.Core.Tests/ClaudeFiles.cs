@@ -24,8 +24,10 @@ internal static class ClaudeFiles
         string kind = "interactive",
         string cwd = @"C:\git\SessionDock",
         string? name = null,
-        int updatedMinute = 0)
+        int updatedMinute = 0,
+        int? statusSecond = null)
     {
+        long statusUpdatedAt = statusSecond.HasValue ? BaseTime + statusSecond.Value * 1000L : Minutes(updatedMinute);
         var file = new Dictionary<string, object?>
         {
             ["pid"] = 1234,
@@ -42,9 +44,24 @@ internal static class ClaudeFiles
             ["name"] = name,
             ["updatedAt"] = Minutes(updatedMinute),
             ["status"] = status,
-            ["statusUpdatedAt"] = Minutes(updatedMinute),
+            ["statusUpdatedAt"] = statusUpdatedAt,
         };
         return JsonSerializer.Serialize(file);
+    }
+
+    /// <summary>
+    /// hook 기록기(SessionDock.Hook)가 이벤트 파일에 남기는 한 줄. 필드 이름은 Claude hook 입력과 같고 time만 더했다.
+    /// </summary>
+    public static string Hook(string cliSessionId, string eventName, string? toolName = null, int timeSecond = 0)
+    {
+        var line = new Dictionary<string, object?>
+        {
+            ["time"] = BaseTime + timeSecond * 1000L,
+            ["session_id"] = cliSessionId,
+            ["hook_event_name"] = eventName,
+            ["tool_name"] = toolName,
+        };
+        return JsonSerializer.Serialize(line);
     }
 
     public static string Metadata(

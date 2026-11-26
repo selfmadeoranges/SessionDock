@@ -56,3 +56,33 @@ Copy-Item $publishDir $installDir -Recurse
 
 Write-Host 'Starting Stream Dock'
 Start-Process $streamDockExe
+
+# The Claude Code hook recorder lives outside the Stream Dock plugin folder so hooks keep working
+# while the plugin is reinstalled. ~/.claude/settings.json points at this path.
+$hookPublishDir = Join-Path $repoRoot 'artifacts\hook'
+$hookInstallDir = Join-Path $env:LOCALAPPDATA 'SessionDock\hook'
+
+Write-Host "Publishing hook recorder to $hookPublishDir"
+if (Test-Path $hookPublishDir) {
+    Remove-Item $hookPublishDir -Recurse -Force
+}
+dotnet publish (Join-Path $repoRoot 'src\SessionDock.Hook\SessionDock.Hook.csproj') -c Release -r win-x64 --self-contained false -o $hookPublishDir
+if ($LASTEXITCODE -ne 0) {
+    throw 'dotnet publish failed for the hook recorder'
+}
+
+Write-Host "Installing hook recorder to $hookInstallDir"
+New-Item -ItemType Directory -Force $hookInstallDir | Out-Null
+# A hook that is running right now keeps the exe locked for a moment, so retry the copy.
+for ($attempt = 1; ; $attempt++) {
+    try {
+        Copy-Item (Join-Path $hookPublishDir '*') $hookInstallDir -Recurse -Force
+        break
+    }
+    catch {
+        if ($attempt -ge 10) {
+            throw
+        }
+        Start-Sleep -Milliseconds 500
+    }
+}

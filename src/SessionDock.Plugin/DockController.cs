@@ -26,7 +26,10 @@ internal readonly record struct KeyPosition(int Row, int Column) : IComparable<K
 internal sealed class DockController
 {
     private const int RefreshEveryTicks = 10;
+
+    // 작업중은 1초 주기로 천천히, 입력 필요는 0.4초 주기로 빠르게 깜빡인다(켜짐과 꺼짐이 반씩).
     private const int WorkingBlinkHalfPeriodMs = 500;
+    private const int NeedsInputBlinkHalfPeriodMs = 200;
     private static readonly TimeSpan TickInterval = TimeSpan.FromMilliseconds(100);
 
     private readonly object _gate = new();
@@ -96,10 +99,10 @@ internal sealed class DockController
 
     private void RefreshSessions()
     {
-        ClaudeChanges changes;
+        ClaudeRecordBatch batch;
         try
         {
-            changes = _claude.Collect();
+            batch = _claude.Collect(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -109,13 +112,13 @@ internal sealed class DockController
 
         lock (_gate)
         {
-            _board.ApplyClaude(changes.LiveProcessFiles, changes.ChangedMetadataFiles, changes.RemovedMetadataSessionIds);
+            _board.ApplyClaude(batch);
         }
 
         if (!_loggedFirstRefresh)
         {
             _loggedFirstRefresh = true;
-            Log.Write($"Claude 첫 읽기: 살아 있는 프로세스 {changes.LiveProcessFiles.Count}개, 메타데이터 {changes.ChangedMetadataFiles.Count}개");
+            Log.Write($"Claude 첫 읽기: 살아 있는 프로세스 {batch.LiveProcessFiles.Count}개, 메타데이터 {batch.ChangedMetadataFiles.Count}개");
         }
 
         bool blinkTest = File.Exists(BlinkTestFlagPath);
@@ -133,6 +136,7 @@ internal sealed class DockController
     private List<(string Context, byte[] Png)> CollectChangedFrames(long elapsedMs)
     {
         bool workingLit = (elapsedMs / WorkingBlinkHalfPeriodMs) % 2 == 0;
+        bool needsInputLit = (elapsedMs / NeedsInputBlinkHalfPeriodMs) % 2 == 0;
         var frames = new List<(string Context, byte[] Png)>();
 
         lock (_gate)
@@ -154,7 +158,15 @@ internal sealed class DockController
                     view = view with { State = SessionState.Working };
                 }
 
-                bool lit = view.State != SessionState.Working || workingLit;
+                bool lit = true;
+                if (view.State == SessionState.Working)
+                {
+                    lit = workingLit;
+                }
+                else if (view.State == SessionState.NeedsInput)
+                {
+                    lit = needsInputLit;
+                }
                 string frame = view + "|" + lit;
                 if (_lastFrames.TryGetValue(context, out string? last) && last == frame)
                 {

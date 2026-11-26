@@ -71,6 +71,33 @@ public sealed class SessionBoard
     }
 
     /// <summary>
+    /// 세션 키를 눌렀을 때 부른다. 완료 세션은 사람이 본 것으로 치고 대기로 바꾼다(확인).
+    /// </summary>
+    /// <returns>열어야 할 세션 링크. 빈 칸이거나 앱에서 열 수 없는 세션(터미널, VS Code)이면 null이고, 확인만 한다.</returns>
+    public string? Press(int slotNumber)
+    {
+        int index = slotNumber - 1;
+        if (index < 0 || index >= _slots.Count)
+        {
+            return null;
+        }
+
+        string? key = _slots[index];
+        if (key == null)
+        {
+            return null;
+        }
+
+        TrackedSession session = _sessions[key];
+        if (session.State == SessionState.Done)
+        {
+            ChangeState(session, SessionState.Idle);
+        }
+
+        return session.OpenLink;
+    }
+
+    /// <summary>
     /// Codex 쪽 기록을 반영한다. 세션 상태는 rollout의 턴 이벤트로 정한다:
     /// task_started는 작업중, task_complete는 완료, turn_aborted(중단)는 대기다. 입력 필요는 알 수 없어서 표시하지 않는다.
     /// </summary>
@@ -225,10 +252,18 @@ public sealed class SessionBoard
             session.ProjectName = ProjectFolder.NameOf(metadata.OriginCwd ?? metadata.Cwd);
             session.HasMetadata = true;
             session.IsArchived = metadata.IsArchived;
+            session.OpenLink = ClaudeMetadataRecord.AppLinkFor(metadata.SessionId);
             session.LastActivity = Math.Max(session.LastActivity, metadata.LastActivityAt);
             if (!string.IsNullOrEmpty(metadata.CliSessionId))
             {
                 _keyByCliSessionId[metadata.CliSessionId] = session.Key;
+            }
+
+            // 완료된 뒤 앱에서 그 세션으로 옮겨 갔으면 사람이 본 것이다(확인). lastFocusedAt은 세션으로 옮겨 간 순간의 시각이라,
+            // 보고 있는 중에 끝난 세션은 여기서 확인되지 않는다. 그때는 키를 누르거나 다른 세션에 갔다 오면 된다.
+            if (session.State == SessionState.Done && metadata.LastFocusedAt > session.DoneSince)
+            {
+                ChangeState(session, SessionState.Idle);
             }
         }
 
@@ -244,6 +279,12 @@ public sealed class SessionBoard
             TrackedSession session = GetOrAdd(process.SessionKey, AgentKind.Claude);
             _keyByCliSessionId[process.CliSessionId] = session.Key;
             session.ProcessName = process.Name;
+
+            // 데스크톱 앱 세션만 앱에서 열 수 있다. 터미널 세션은 링크가 없어서 키를 누르면 확인만 한다.
+            if (process.HostSessionId != null)
+            {
+                session.OpenLink = ClaudeMetadataRecord.AppLinkFor(process.HostSessionId);
+            }
             if (!session.HasMetadata)
             {
                 session.ProjectName = ProjectFolder.NameOf(process.Cwd);
@@ -314,6 +355,7 @@ public sealed class SessionBoard
                 case "Stop":
                 case "StopFailure":
                     // API 오류로 끝난 턴(StopFailure)도 사람이 봐야 하므로 완료로 본다.
+                    session.DoneSince = hookEvent.Time;
                     ChangeState(session, SessionState.Done);
                     break;
             }
@@ -596,6 +638,16 @@ public sealed class SessionBoard
         public bool IsArchived { get; set; }
 
         public SessionState State { get; set; } = SessionState.Idle;
+
+        /// <summary>
+        /// 키를 누르면 여는 앱 링크. 앱에서 열 수 없는 세션은 null이다. 에이전트별 반영 코드가 채운다.
+        /// </summary>
+        public string? OpenLink { get; set; }
+
+        /// <summary>
+        /// 완료가 된 시각(밀리초). 이 시각보다 뒤에 앱에서 그 세션으로 옮겨 가면 확인으로 친다.
+        /// </summary>
+        public long DoneSince { get; set; }
 
         /// <summary>
         /// 세션 프로세스가 지금 살아 있는지.

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using SessionDock.Core;
 
@@ -77,6 +78,52 @@ internal sealed class DockController
         {
             _visibleKeys.Remove(context);
             _lastFrames.Remove(context);
+        }
+    }
+
+    /// <summary>
+    /// 세션 키를 눌렀을 때. 완료 세션은 확인 처리되고, 데스크톱 앱 세션이면 그 세션을 앱에서 연다.
+    /// 바뀐 모습은 다음 박자에 다시 그린다.
+    /// </summary>
+    public void KeyPressed(string context)
+    {
+        int slotNumber;
+        string? link;
+        lock (_gate)
+        {
+            if (!_visibleKeys.TryGetValue(context, out KeyPosition position))
+            {
+                return;
+            }
+
+            slotNumber = _knownPositions.ToList().IndexOf(position) + 1;
+            if (slotNumber <= 0)
+            {
+                return;
+            }
+
+            link = _board.Press(slotNumber);
+        }
+
+        if (link == null)
+        {
+            Log.Write($"키 누름: 칸 {slotNumber}, 확인만");
+            return;
+        }
+
+        Log.Write($"키 누름: 칸 {slotNumber}, 세션 열기 {link}");
+        OpenLink(link);
+    }
+
+    private static void OpenLink(string link)
+    {
+        try
+        {
+            using Process? process = Process.Start(new ProcessStartInfo(link) { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+        {
+            Log.Write("세션을 열지 못함: " + ex.Message);
         }
     }
 

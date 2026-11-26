@@ -58,11 +58,14 @@ Mirabox StreamDock 293S에 Claude Code와 Codex 세션을 띄우고, 세션 상�
 ## 구현하면서 확인할 것
 
 1. `claude://`, `codex://` 링크로 특정 세션까지 열 수 있는지
+   - (2026-11-26 확인) Claude 데스크톱 앱은 자기 Code 탭 세션 링크를 `claude://claude.ai/epitaxy/<local_세션id>` 형식으로 내놓는다. 키를 누르면 이 링크를 연다.
+   - (2026-11-26 확인) ChatGPT 앱(`OpenAI.Codex` 패키지)의 앱 코드에서 스레드를 여는 경로 `codex://threads/<스레드id>`를 찾았다. Codex 쪽 연결은 Codex에 맡겼다(`.scratch/sessiondock/handoff-codex.md`의 C2).
 2. 데스크톱 앱 세션에서도 권한 요청 hook이 실제로 오는지
    - (2026-11-26 확인) 온다. 도구 권한 창에는 `PermissionRequest(PowerShell)`, 질문 창에는 `PreToolUse(AskUserQuestion)`과 `PermissionRequest(AskUserQuestion)`가 왔다. hook은 settings.json을 고치자마자 떠 있던 세션에도 바로 적용됐다.
 3. 권한을 승인한 직후를 알 수 있는 신호가 있는지
    - (2026-11-26 확인) hook은 없지만 `status`가 알려준다. 권한 창이나 질문 창이 떠 있는 동안 `status`는 `waiting`이고, 승인하는 순간 `busy`로 돌아온다. 도구가 끝나는 `PostToolUse`보다 2.5초 빨랐다. 처음 조사 때는 `waiting` 값이 보이지 않아서, 이걸 턴의 끝으로 잘못 보고 입력 필요가 3초 뒤 대기로 바뀌는 버그가 있었다.
 4. `lastFocusedAt`이 정말 세션을 연 시각인지
+   - (2026-11-26 확인) 앱에서 그 세션으로 옮겨 간 순간의 시각이고, 보고 있는 동안에는 바뀌지 않는다. 그래서 완료된 뒤에 그 세션으로 옮겨 가야 확인으로 친다. 보고 있는 중에 끝난 세션은 이미 봤더라도 초록으로 남고, 키를 누르거나 다른 세션에 갔다 오면 꺼진다. 반대로 "마지막으로 본 세션이면 자동 확인"으로 하면, 앱을 내려 두고 다른 일을 하는 동안 끝난 세션이 초록으로 켜지지 않아서 이렇게 하지 않았다.
 5. Codex 기록에서 일회성 실행과 서브에이전트를 구분하는 값
    - 구분하는 값(2026-11-26 확인): rollout 첫 줄(`session_meta`)의 `source`와 `thread_source`로 가른다. 평문 기록 11개와 압축 기록 513개의 첫 줄을 살펴봤다.
      - 칸을 받는 스레드: `source`가 `"vscode"`(데스크톱 앱, VS Code 확장)나 `"cli"`(터미널)이고, `thread_source`가 `"user"`나 `"chatgpt_handoff"`(ChatGPT에서 넘겨받은 스레드)이거나 아예 없다(예전 기록).

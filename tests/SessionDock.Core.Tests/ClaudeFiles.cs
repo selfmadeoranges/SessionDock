@@ -71,8 +71,10 @@ internal static class ClaudeFiles
         string originCwd = @"C:\git\SessionDock",
         string? cwd = null,
         bool isArchived = false,
-        string? spawnedFromSessionId = null)
+        string? spawnedFromSessionId = null,
+        int? lastFocusedSecond = null)
     {
+        long lastFocusedAt = lastFocusedSecond.HasValue ? BaseTime + lastFocusedSecond.Value * 1000L : Minutes(lastActivityMinute);
         var file = new Dictionary<string, object?>
         {
             ["sessionId"] = sessionId,
@@ -84,7 +86,7 @@ internal static class ClaudeFiles
             ["isArchived"] = isArchived,
             ["createdAt"] = Minutes(lastActivityMinute - 1),
             ["lastActivityAt"] = Minutes(lastActivityMinute),
-            ["lastFocusedAt"] = Minutes(lastActivityMinute),
+            ["lastFocusedAt"] = lastFocusedAt,
             ["completedTurns"] = 3,
             ["model"] = "claude-opus-5-5",
         };

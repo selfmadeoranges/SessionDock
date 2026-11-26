@@ -88,6 +88,9 @@ internal sealed class StreamDockConnection
             case "willDisappear":
                 _controller.KeyDisappeared(context);
                 break;
+            case "keyDown":
+                _controller.KeyPressed(context);
+                break;
         }
     }
 

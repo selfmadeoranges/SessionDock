@@ -95,8 +95,17 @@ internal sealed record ClaudeMetadataRecord(
     string? OriginCwd,
     string? Cwd,
     bool IsArchived,
-    long LastActivityAt)
+    long LastActivityAt,
+    long LastFocusedAt)
 {
+    /// <summary>
+    /// Claude 데스크톱 앱에서 Code 탭 세션을 여는 링크. 앱이 자기 세션 링크로 내놓는 형식이다(2026-11-26 확인).
+    /// </summary>
+    public static string AppLinkFor(string sessionId)
+    {
+        return "claude://claude.ai/epitaxy/" + sessionId;
+    }
+
     public static ClaudeMetadataRecord? Parse(string text)
     {
         using JsonDocument? document = JsonFields.ParseObject(text);
@@ -119,6 +128,7 @@ internal sealed record ClaudeMetadataRecord(
             JsonFields.String(root, "originCwd"),
             JsonFields.String(root, "cwd"),
             JsonFields.Bool(root, "isArchived"),
-            JsonFields.Int64(root, "lastActivityAt"));
+            JsonFields.Int64(root, "lastActivityAt"),
+            JsonFields.Int64(root, "lastFocusedAt"));
     }
 }

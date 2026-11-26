@@ -10,9 +10,17 @@ Claude Code 세션에서 설계하고 티켓 01~04를 끝낸 뒤, Codex 쪽 일�
   - Codex: GPT 배지로 칸에 들어오고 작업중, 완료, 대기가 동작한다. 입력 필요는 표시하지 않는다(승인 대기 신호가 없음).
 - 남은 티켓: 05(키 누르기와 확인), 06(30분 기준과 전체 점검).
 
-## 지금 Claude가 하는 일: 티켓 05 (Claude 쪽과 공통 뼈대)
+## 티켓 05 (Claude 쪽과 공통 뼈대): 끝남
 
-아래 공통 뼈대를 Claude가 만들어 master에 커밋한다. Codex의 C2는 이 커밋이 master에 들어간 뒤에 시작한다.
+아래 공통 뼈대는 Claude가 만들어 실제 기기에서 확인했다. Codex의 C2는 이 작업이 master에 커밋된 뒤에 시작한다. 커밋 해시는 사용자가 알려준다.
+
+C2에서 쓸 곳:
+
+- `SessionBoard.cs`의 `TrackedSession.OpenLink`(string?): 키를 누르면 여는 링크. null이면 확인만 한다. Claude 쪽은 `ApplyClaude`가 채운다. Codex 쪽은 `AddCodexThread`에서 채우면 된다.
+- `SessionBoard.Press(int slotNumber)`: 이미 Codex 세션에도 동작한다(완료 → 대기, `OpenLink` 반환). 고칠 필요가 없다.
+- 테스트 예: `tests/SessionDock.Core.Tests/SessionBoardPressTests.cs`의 `Pressing_a_done_codex_session_acknowledges_it`. C2의 테스트는 `SessionBoardCodexTests.cs`에 더한다.
+
+뼈대의 내용:
 
 - `SessionBoard.Press(int slotNumber)`: 키를 눌렀을 때 부른다. 완료 세션은 대기로 바꾸고(확인), 열어야 할 링크를 돌려준다. 빈 칸이거나 링크가 없는 세션이면 `null`이다(확인만 한다).
 - 세션마다 여는 링크(`TrackedSession`의 링크 속성)를 에이전트별 반영 코드가 채운다.

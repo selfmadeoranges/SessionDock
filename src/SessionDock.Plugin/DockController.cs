@@ -32,6 +32,7 @@ internal sealed class DockController
     private readonly object _gate = new();
     private readonly SessionBoard _board = new();
     private readonly ClaudeCollector _claude = new();
+    private readonly CodexCollector _codex = new();
     private readonly KeyRenderer _renderer = new();
 
     // 이 실행 동안 세션 키가 한 번이라도 놓였던 위치. 페이지를 넘기면 키가 사라졌다가(willDisappear) 다시 나타나므로,
@@ -47,7 +48,12 @@ internal sealed class DockController
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SessionDock", "blink-test");
 
     private bool _loggedFirstRefresh;
+    private bool _loggedFirstCodexRead;
     private bool _blinkTest;
+
+    // 칸 수는 첫 기록을 반영한 뒤에 핵심 로직에 넘긴다. Claude와 Codex 세션을 모두 읽은 다음에 칸을 채워야
+    // 두 에이전트의 세션이 최근 활동 순으로 섞인다. 먼저 읽은 쪽이 칸을 다 채우면 나중 쪽은 들어갈 자리가 없다.
+    private bool _hasAppliedFirstRecords;
 
     public void KeyAppeared(string context, KeyPosition position)
     {
@@ -55,7 +61,7 @@ internal sealed class DockController
         {
             _visibleKeys[context] = position;
             _lastFrames.Remove(context);
-            if (_knownPositions.Add(position))
+            if (_knownPositions.Add(position) && _hasAppliedFirstRecords)
             {
                 _board.SetSlotCount(_knownPositions.Count);
             }
@@ -107,9 +113,36 @@ internal sealed class DockController
             return;
         }
 
+        CodexChanges? codex = null;
+        var codexClock = Stopwatch.StartNew();
+        try
+        {
+            codex = _codex.Collect();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Write("Codex 파일을 읽지 못함: " + ex.Message);
+        }
+
+        if (codex != null && !_loggedFirstCodexRead)
+        {
+            _loggedFirstCodexRead = true;
+            Log.Write($"Codex 첫 읽기: rollout 파일 {codex.Rollouts.Count}개, 제목 색인 {codex.IndexLines.Count}줄, {codexClock.ElapsedMilliseconds}ms");
+        }
+
         lock (_gate)
         {
             _board.ApplyClaude(changes.LiveProcessFiles, changes.ChangedMetadataFiles, changes.RemovedMetadataSessionIds);
+            if (codex != null)
+            {
+                _board.ApplyCodex(codex.Rollouts, codex.IndexLines);
+            }
+
+            if (!_hasAppliedFirstRecords)
+            {
+                _hasAppliedFirstRecords = true;
+                _board.SetSlotCount(_knownPositions.Count);
+            }
         }
 
         if (!_loggedFirstRefresh)

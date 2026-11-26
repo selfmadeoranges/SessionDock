@@ -14,6 +14,15 @@ public sealed class SessionBoard
     // 첫 기록을 받은 뒤부터 새로 보이는 세션을 "새 세션"으로 본다.
     private bool _hasReceivedRecords;
 
+    // Codex 첫 기록(플러그인을 시작할 때 읽은 지난 기록)을 반영했는지. 그 뒤로 칸 밖에서 작업을 시작한 Codex 세션만 칸을 원한다.
+    private bool _hasReceivedCodexRecords;
+
+    // rollout 파일 경로마다 그 파일이 기록하는 Codex 스레드 id. 칸을 받지 않는 스레드(서브에이전트, 일회성 실행)의 파일은 null이다.
+    private readonly Dictionary<string, string?> _codexThreadByFile = new(StringComparer.OrdinalIgnoreCase);
+
+    // Codex 스레드 id마다 제목 색인의 thread_name. 같은 id가 여러 번 나오면 나중 줄이 이긴다.
+    private readonly Dictionary<string, string?> _codexTitles = new();
+
     public IReadOnlyList<SlotView> Slots
     {
         get
@@ -52,6 +61,137 @@ public sealed class SessionBoard
         }
 
         Arrange();
+    }
+
+    /// <summary>
+    /// Codex 쪽 기록을 반영한다. 세션 상태는 rollout의 턴 이벤트로 정한다:
+    /// task_started는 작업중, task_complete는 완료, turn_aborted(중단)는 대기다. 입력 필요는 알 수 없어서 표시하지 않는다.
+    /// </summary>
+    /// <param name="rollouts">rollout 파일마다 지난번 이후 새로 읽은 줄.</param>
+    /// <param name="indexLines">제목 색인(session_index.jsonl)에서 지난번 이후 새로 읽은 줄.</param>
+    public void ApplyCodex(IReadOnlyList<CodexRolloutLines> rollouts, IReadOnlyList<string> indexLines)
+    {
+        foreach (string line in indexLines)
+        {
+            CodexIndexRecord? index = CodexIndexRecord.Parse(line);
+            if (index != null)
+            {
+                _codexTitles[index.ThreadId] = index.ThreadName;
+            }
+        }
+
+        foreach (CodexRolloutLines rollout in rollouts)
+        {
+            ApplyCodexRollout(rollout);
+        }
+
+        foreach (TrackedSession session in _sessions.Values)
+        {
+            // Codex 세션은 제목 색인의 thread_name이 앱 사이드바 제목이다.
+            if (session.Agent == AgentKind.Codex && _codexTitles.TryGetValue(session.Key, out string? title))
+            {
+                session.MetadataTitle = title;
+            }
+        }
+
+        _hasReceivedCodexRecords = true;
+        Arrange();
+    }
+
+    private void ApplyCodexRollout(CodexRolloutLines rollout)
+    {
+        if (rollout.FromStart)
+        {
+            _codexThreadByFile[rollout.FilePath] = AddCodexThread(rollout.Lines);
+        }
+
+        // session_meta를 아직 보지 못한 파일이거나, 칸을 받지 않는 스레드의 파일이면 건너뛴다.
+        if (!_codexThreadByFile.TryGetValue(rollout.FilePath, out string? threadId)
+            || threadId == null
+            || !_sessions.TryGetValue(threadId, out TrackedSession? session))
+        {
+            return;
+        }
+
+        // 처음부터 읽은 줄은 파일이 생긴 뒤로 쌓인 지난 기록이다. 그 사이에 끝난 턴은 사람이 이미 봤는지 알 수 없으므로
+        // 완료로 표시하지 않고, 마지막 턴이 아직 진행 중인지만 본다.
+        bool isHistory = rollout.FromStart;
+        SessionState state = isHistory ? SessionState.Idle : session.CodexState;
+        foreach (string line in rollout.Lines)
+        {
+            if (!CodexRollout.MayBeUseful(line))
+            {
+                continue;
+            }
+
+            CodexTurnRecord? turn = CodexTurnRecord.Parse(line);
+            if (turn == null)
+            {
+                continue;
+            }
+
+            session.LastActivity = Math.Max(session.LastActivity, turn.Time);
+            switch (turn.Event)
+            {
+                case CodexTurnEvent.Started:
+                    state = SessionState.Working;
+                    break;
+                case CodexTurnEvent.Completed:
+                    state = isHistory ? SessionState.Idle : SessionState.Done;
+                    break;
+                case CodexTurnEvent.Aborted:
+                    state = SessionState.Idle;
+                    break;
+            }
+        }
+
+        session.CodexState = state;
+
+        // 칸 밖에 있던 세션이 대기가 아닌 상태가 되면 칸을 원한다. 시작할 때 읽은 기록은 최근 활동 순 칸 채우기에 맡긴다.
+        if (_hasReceivedCodexRecords && state != SessionState.Idle && !IsPlaced(session.Key))
+        {
+            session.WantsSlot = true;
+        }
+    }
+
+    /// <summary>
+    /// 처음부터 읽은 rollout 줄에서 session_meta를 찾아 그 스레드를 세션으로 올리고, 스레드 id를 돌려준다.
+    /// 칸을 받지 않는 스레드(서브에이전트, 일회성 실행)이거나 session_meta가 없으면 null이다.
+    /// </summary>
+    private string? AddCodexThread(IReadOnlyList<string> lines)
+    {
+        foreach (string line in lines)
+        {
+            if (!CodexRollout.MayBeUseful(line))
+            {
+                continue;
+            }
+
+            CodexSessionMeta? meta = CodexSessionMeta.Parse(line);
+            if (meta == null)
+            {
+                continue;
+            }
+
+            if (!meta.IsConversation)
+            {
+                return null;
+            }
+
+            // GetOrAdd를 쓰지 않는다. Codex 세션은 처음 보였다고 칸을 원하지 않고, 작업을 시작해야 원한다.
+            // 오래된 스레드를 앱에서 다시 열면 압축이 풀린 기록이 새 파일로 나타나는데, 이때 다른 세션의 칸을 빼앗지 않게 하려는 것이다.
+            if (!_sessions.TryGetValue(meta.ThreadId, out TrackedSession? session))
+            {
+                session = new TrackedSession(meta.ThreadId, AgentKind.Codex);
+                _sessions.Add(meta.ThreadId, session);
+            }
+
+            session.ProjectName = ProjectFolder.NameOf(meta.Cwd);
+            session.LastActivity = Math.Max(session.LastActivity, meta.Time);
+            return meta.ThreadId;
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -159,6 +299,11 @@ public sealed class SessionBoard
 
     private static SessionState StateOf(TrackedSession session)
     {
+        if (session.Agent == AgentKind.Codex)
+        {
+            return session.CodexState;
+        }
+
         if (session.IsBusy)
         {
             return SessionState.Working;
@@ -269,6 +414,11 @@ public sealed class SessionBoard
         public string Key { get; }
 
         public AgentKind Agent { get; }
+
+        /// <summary>
+        /// Codex 세션의 상태(rollout의 턴 이벤트로 정함). Claude 세션은 쓰지 않는다.
+        /// </summary>
+        public SessionState CodexState { get; set; } = SessionState.Idle;
 
         public string? MetadataTitle { get; set; }
 

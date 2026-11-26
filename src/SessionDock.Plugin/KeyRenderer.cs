@@ -21,6 +21,9 @@ internal sealed class KeyRenderer
     private static readonly Color ScreenOff = Color.Black;
     private static readonly Color KeyBackground = ColorTranslator.FromHtml("#121214");
     private static readonly Color KeyBorder = ColorTranslator.FromHtml("#2a2a2f");
+    private static readonly Color EmptyBackground = ColorTranslator.FromHtml("#0e0e10");
+    private static readonly Color EmptyNumberColor = ColorTranslator.FromHtml("#4a4d53");
+    private static readonly Color EmptyLabelColor = ColorTranslator.FromHtml("#3f4147");
     private static readonly Color TitleColor = ColorTranslator.FromHtml("#f1f1f3");
     private static readonly Color UntitledColor = ColorTranslator.FromHtml("#8b8e95");
     private static readonly Color SlotNumberColor = ColorTranslator.FromHtml("#6f7279");
@@ -37,7 +40,11 @@ internal sealed class KeyRenderer
 
     private static readonly float Padding = Scale(0.06);
 
-    public byte[] Render(SlotView view)
+    /// <param name="lit">
+    /// 깜빡이는 상태(작업중, 입력 필요)의 두 장면 중 어느 쪽인지. false면 테두리와 배경이 대기 색으로 돌아가고
+    /// 상태 글자 색만 남는다. 깜빡이지 않는 상태에서는 쓰지 않는다.
+    /// </param>
+    public byte[] Render(SlotView view, bool lit = true)
     {
         using var bitmap = new Bitmap(Size, Size, PixelFormat.Format32bppArgb);
         using (Graphics g = Graphics.FromImage(bitmap))
@@ -46,10 +53,17 @@ internal sealed class KeyRenderer
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             g.Clear(ScreenOff);
 
-            DrawFrame(g, view.State);
-            float topRowBottom = DrawTopRow(g, view);
-            DrawTitle(g, view, topRowBottom);
-            DrawBottomRow(g, view);
+            if (view.IsEmpty)
+            {
+                DrawEmpty(g, view.SlotNumber);
+            }
+            else
+            {
+                DrawFrame(g, view.State, lit);
+                float topRowBottom = DrawTopRow(g, view);
+                DrawTitle(g, view, topRowBottom);
+                DrawBottomRow(g, view);
+            }
         }
 
         using var stream = new MemoryStream();
@@ -62,11 +76,11 @@ internal sealed class KeyRenderer
         return (float)(Size * ratio);
     }
 
-    private static void DrawFrame(Graphics g, SessionState state)
+    private static void DrawFrame(Graphics g, SessionState state, bool lit)
     {
         Color border;
         Color background;
-        switch (state)
+        switch (lit ? state : SessionState.Idle)
         {
             case SessionState.Working:
                 border = Pink;
@@ -95,6 +109,34 @@ internal sealed class KeyRenderer
         using var pen = new Pen(border, borderWidth);
         g.FillPath(fill, path);
         g.DrawPath(pen, path);
+    }
+
+    /// <summary>
+    /// 빈 칸: 점선 테두리, 오른쪽 위 칸 번호, 가운데 "빈 칸".
+    /// </summary>
+    private static void DrawEmpty(Graphics g, int slotNumber)
+    {
+        float borderWidth = Scale(0.025);
+        float inset = borderWidth / 2;
+        var rect = new RectangleF(inset, inset, Size - borderWidth, Size - borderWidth);
+
+        using (GraphicsPath path = RoundedRectangle(rect, Scale(0.12)))
+        using (var fill = new SolidBrush(EmptyBackground))
+        using (var pen = new Pen(KeyBorder, borderWidth) { DashStyle = DashStyle.Dash })
+        {
+            g.FillPath(fill, path);
+            g.DrawPath(pen, path);
+        }
+
+        using var numberFont = new Font(FontName, Scale(0.095), FontStyle.Regular, GraphicsUnit.Pixel);
+        using var numberBrush = new SolidBrush(EmptyNumberColor);
+        using var numberFormat = new StringFormat { Alignment = StringAlignment.Far };
+        g.DrawString(slotNumber.ToString(), numberFont, numberBrush, new RectangleF(Padding, Padding, Size - Padding * 2, Size), numberFormat);
+
+        using var labelFont = new Font(FontName, Scale(0.11), FontStyle.Regular, GraphicsUnit.Pixel);
+        using var labelBrush = new SolidBrush(EmptyLabelColor);
+        using var labelFormat = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        g.DrawString("빈 칸", labelFont, labelBrush, new RectangleF(0, 0, Size, Size), labelFormat);
     }
 
     /// <summary>

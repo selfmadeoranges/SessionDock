@@ -23,12 +23,37 @@ powershell -ExecutionPolicy Bypass -File scripts\install-plugin.ps1
 
 설치한 뒤 Stream Dock의 동작 목록에서 SessionDock 분류의 "세션 키"를 키에 끌어다 놓는다.
 
+## 세션 전용 페이지 만들기
+
+1. Stream Dock에서 세션을 띄울 새 페이지를 하나 만든다.
+2. 오른쪽 아래 키 하나를 남기고, 나머지 17개 키에 "세션 키"를 끌어다 놓는다. 세션 키 하나가 칸 하나다.
+3. 남긴 키에는 Stream Dock 기본 동작의 페이지 이동 동작을 놓고, 원래 쓰던 페이지로 돌아가게 설정한다.
+
+칸 번호는 세션 키를 놓은 키를 왼쪽 위부터 오른쪽으로 센 순서다. 세션 키는 원하는 만큼만 놓아도 된다.
+
+## 키에 보이는 세션
+
+- 지금 열려 있거나 최근에 쓴 Claude Code 세션(데스크톱 앱 Code 탭, 터미널)이 칸마다 하나씩 보인다. 하위 세션도 각자 칸을 받는다.
+- 플러그인이 시작될 때 빈 칸은 보관하지 않은 세션으로 최근 활동 순으로 채운다.
+- 새 세션이 생기거나 칸 밖의 세션이 작업을 시작하면 빈 칸에 들어간다. 빈 칸이 없으면 마지막 활동이 가장 오래된 대기 세션을 밀어낸다.
+- 한번 칸을 얻은 세션은 밀려나거나 삭제되기 전까지 자리를 옮기지 않는다. 세션 프로세스가 끝나도 대기로 남는다.
+- 턴이 진행되는 동안 분홍으로 1초 주기로 깜빡이고, 끝나면 대기로 돌아간다. 완료(초록)와 입력 필요(노랑) 표시는 아직 없다.
+
 ## 기기 없이 키 모습 보기
 
 예시 세션 네 개를 키 이미지(PNG)로 그려서 폴더에 저장한다.
 
 ```powershell
 src\SessionDock.Plugin\bin\Debug\net8.0-windows\SessionDock.Plugin.exe --render-samples <폴더>
+```
+
+## 깜빡임 시험
+
+`%LOCALAPPDATA%\SessionDock\blink-test` 파일이 있으면 세션이 있는 모든 칸을 작업중으로 깜빡인다. 기기가 여러 키를 한꺼번에 바꿔도 버티는지 볼 때 쓴다. 1초 안에 켜지고, 파일을 지우면 꺼진다.
+
+```powershell
+New-Item -ItemType File -Force "$env:LOCALAPPDATA\SessionDock\blink-test"
+Remove-Item "$env:LOCALAPPDATA\SessionDock\blink-test"
 ```
 
 ## 로그

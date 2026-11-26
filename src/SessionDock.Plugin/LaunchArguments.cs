@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 namespace SessionDock.Plugin;
 
 /// <summary>
@@ -8,16 +6,11 @@ namespace SessionDock.Plugin;
 /// </summary>
 internal sealed class LaunchArguments
 {
-    private const int DefaultColumns = 6;
-
-    private readonly Dictionary<string, int> _columnsByDevice;
-
-    private LaunchArguments(int port, string pluginUuid, string registerEvent, Dictionary<string, int> columnsByDevice)
+    private LaunchArguments(int port, string pluginUuid, string registerEvent)
     {
         Port = port;
         PluginUuid = pluginUuid;
         RegisterEvent = registerEvent;
-        _columnsByDevice = columnsByDevice;
     }
 
     public int Port { get; }
@@ -26,25 +19,11 @@ internal sealed class LaunchArguments
 
     public string RegisterEvent { get; }
 
-    /// <summary>
-    /// 기기의 키 열 수. -info에 해당 기기가 없으면 293S의 6열로 본다.
-    /// </summary>
-    public int ColumnsFor(string deviceId)
-    {
-        if (_columnsByDevice.TryGetValue(deviceId, out int columns))
-        {
-            return columns;
-        }
-
-        return DefaultColumns;
-    }
-
     public static LaunchArguments? Parse(string[] args)
     {
         string? port = null;
         string? pluginUuid = null;
         string? registerEvent = null;
-        string? info = null;
 
         for (int i = 0; i + 1 < args.Length; i++)
         {
@@ -59,9 +38,6 @@ internal sealed class LaunchArguments
                 case "-registerEvent":
                     registerEvent = args[i + 1];
                     break;
-                case "-info":
-                    info = args[i + 1];
-                    break;
             }
         }
 
@@ -70,40 +46,6 @@ internal sealed class LaunchArguments
             return null;
         }
 
-        return new LaunchArguments(portNumber, pluginUuid, registerEvent, ReadColumns(info));
-    }
-
-    private static Dictionary<string, int> ReadColumns(string? info)
-    {
-        var result = new Dictionary<string, int>();
-        if (string.IsNullOrEmpty(info))
-        {
-            return result;
-        }
-
-        try
-        {
-            using JsonDocument document = JsonDocument.Parse(info);
-            if (!document.RootElement.TryGetProperty("devices", out JsonElement devices) || devices.ValueKind != JsonValueKind.Array)
-            {
-                return result;
-            }
-
-            foreach (JsonElement device in devices.EnumerateArray())
-            {
-                if (device.TryGetProperty("id", out JsonElement id)
-                    && device.TryGetProperty("size", out JsonElement size)
-                    && size.TryGetProperty("columns", out JsonElement columns))
-                {
-                    result[id.GetString() ?? ""] = columns.GetInt32();
-                }
-            }
-        }
-        catch (JsonException ex)
-        {
-            Log.Write("-info를 읽지 못함: " + ex.Message);
-        }
-
-        return result;
+        return new LaunchArguments(portNumber, pluginUuid, registerEvent);
     }
 }

@@ -1,0 +1,87 @@
+using System.Text.Json;
+
+namespace SessionDock.Core.Tests;
+
+/// <summary>
+/// 실제 Claude 파일의 구조를 본뜬 테스트용 샘플. 키 이름은 실제 파일과 같고, 값은 가짜다.
+/// - 세션 프로세스 파일: %USERPROFILE%\.claude\sessions\&lt;pid&gt;.json
+/// - Code 탭 메타데이터: ...\claude-code-sessions\&lt;account&gt;\&lt;org&gt;\local_&lt;uuid&gt;.json
+/// </summary>
+internal static class ClaudeFiles
+{
+    // 2026-11-26 무렵의 밀리초 시각. 테스트에서는 여기에 분 단위로 더해 쓴다.
+    public const long BaseTime = 1_795_600_000_000;
+
+    public static long Minutes(int minutes)
+    {
+        return BaseTime + minutes * 60_000L;
+    }
+
+    public static string Process(
+        string cliSessionId,
+        string? hostSessionId,
+        string status = "idle",
+        string kind = "interactive",
+        string cwd = @"C:\git\SessionDock",
+        string? name = null,
+        int updatedMinute = 0)
+    {
+        var file = new Dictionary<string, object?>
+        {
+            ["pid"] = 1234,
+            ["sessionId"] = cliSessionId,
+            ["cwd"] = cwd,
+            ["startedAt"] = BaseTime,
+            ["procStart"] = "134401242177706716",
+            ["version"] = "2.1.330",
+            ["peerProtocol"] = 1,
+            ["peerFeatures"] = new[] { "notify_idle" },
+            ["kind"] = kind,
+            ["entrypoint"] = hostSessionId == null ? "cli" : "claude-desktop",
+            ["hostSessionId"] = hostSessionId,
+            ["name"] = name,
+            ["updatedAt"] = Minutes(updatedMinute),
+            ["status"] = status,
+            ["statusUpdatedAt"] = Minutes(updatedMinute),
+        };
+        return JsonSerializer.Serialize(file);
+    }
+
+    public static string Metadata(
+        string sessionId,
+        string? title,
+        int lastActivityMinute,
+        string originCwd = @"C:\git\SessionDock",
+        string? cwd = null,
+        bool isArchived = false,
+        string? spawnedFromSessionId = null)
+    {
+        var file = new Dictionary<string, object?>
+        {
+            ["sessionId"] = sessionId,
+            ["cliSessionId"] = "cli-" + sessionId,
+            ["cwd"] = cwd ?? originCwd,
+            ["originCwd"] = originCwd,
+            ["title"] = title,
+            ["titleSource"] = "auto",
+            ["isArchived"] = isArchived,
+            ["createdAt"] = Minutes(lastActivityMinute - 1),
+            ["lastActivityAt"] = Minutes(lastActivityMinute),
+            ["lastFocusedAt"] = Minutes(lastActivityMinute),
+            ["completedTurns"] = 3,
+            ["model"] = "claude-opus-5-5",
+        };
+
+        if (spawnedFromSessionId != null)
+        {
+            file["spawnedFrom"] = new Dictionary<string, object?>
+            {
+                ["sessionId"] = spawnedFromSessionId,
+                ["sideSession"] = true,
+                ["wakeParent"] = true,
+            };
+        }
+
+        return JsonSerializer.Serialize(file);
+    }
+}

@@ -1,16 +1,22 @@
 namespace SessionDock.Core;
 
 /// <summary>
-/// 칸 하나에 보여줄 세션의 모습.
+/// 칸 하나에 보여줄 모습. 빈 칸이면 <see cref="IsEmpty"/>가 참이고 나머지 값은 쓰지 않는다.
 /// </summary>
 public sealed record SlotView(
     int SlotNumber,
     AgentKind Agent,
     string? Title,
     SessionState State,
-    string ProjectName)
+    string ProjectName,
+    bool IsEmpty = false)
 {
     public const string UntitledText = "새 세션";
+
+    public static SlotView Empty(int slotNumber)
+    {
+        return new SlotView(slotNumber, AgentKind.Claude, null, SessionState.Idle, "", IsEmpty: true);
+    }
 
     /// <summary>
     /// 앱이 이 세션의 제목을 만들었는지.

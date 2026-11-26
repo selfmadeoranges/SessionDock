@@ -1,30 +1,40 @@
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
-using SessionDock.Core;
 
 namespace SessionDock.Plugin;
 
 /// <summary>
 /// Stream Dock과 주고받는 WebSocket 연결. Elgato 방식 프로토콜(SDKVersion 1)을 쓴다.
+/// 받은 키 이벤트는 컨트롤러에 넘기고, 키 이미지는 컨트롤러가 보낸다.
 /// </summary>
 internal sealed class StreamDockConnection
 {
     private readonly LaunchArguments _launch;
+    private readonly DockController _controller;
     private readonly ClientWebSocket _socket = new();
-    private readonly KeyRenderer _renderer = new();
 
-    public StreamDockConnection(LaunchArguments launch)
+    // 이미지 전송(컨트롤러)과 닫기 응답(받기 루프)이 겹치지 않게 한다.
+    private readonly SemaphoreSlim _sendLock = new(1, 1);
+
+    public StreamDockConnection(LaunchArguments launch, DockController controller)
     {
         _launch = launch;
+        _controller = controller;
     }
 
-    public async Task RunAsync(CancellationToken cancellationToken)
+    public async Task ConnectAsync(CancellationToken cancellationToken)
     {
         await _socket.ConnectAsync(new Uri($"ws://127.0.0.1:{_launch.Port}"), cancellationToken);
         await SendAsync(new { @event = _launch.RegisterEvent, uuid = _launch.PluginUuid }, cancellationToken);
         Log.Write("등록 보냄");
+    }
 
+    /// <summary>
+    /// Stream Dock이 연결을 닫을 때까지 메시지를 받는다.
+    /// </summary>
+    public async Task ReceiveLoopAsync(CancellationToken cancellationToken)
+    {
         while (_socket.State == WebSocketState.Open)
         {
             string? message = await ReceiveAsync(cancellationToken);
@@ -35,7 +45,7 @@ internal sealed class StreamDockConnection
 
             try
             {
-                await HandleAsync(message, cancellationToken);
+                Handle(message);
             }
             catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
             {
@@ -44,44 +54,7 @@ internal sealed class StreamDockConnection
         }
     }
 
-    private async Task HandleAsync(string message, CancellationToken cancellationToken)
-    {
-        using JsonDocument document = JsonDocument.Parse(message);
-        JsonElement root = document.RootElement;
-        string eventName = root.TryGetProperty("event", out JsonElement eventElement) ? eventElement.GetString() ?? "" : "";
-
-        if (eventName != "willAppear")
-        {
-            return;
-        }
-
-        string context = root.GetProperty("context").GetString() ?? "";
-        string device = root.TryGetProperty("device", out JsonElement deviceElement) ? deviceElement.GetString() ?? "" : "";
-        int slotNumber = ReadSlotNumber(root.GetProperty("payload"), device);
-
-        SlotView view = ExampleSessions.For(slotNumber);
-        byte[] png = _renderer.Render(view);
-        await SetImageAsync(context, png, cancellationToken);
-        Log.Write($"키를 그림: 칸 {slotNumber}");
-    }
-
-    /// <summary>
-    /// 01 티켓에서는 키 좌표를 행 우선으로 센 번호를 칸 번호로 쓴다.
-    /// 세션 키를 놓은 키만 세는 규칙은 02 티켓에서 핵심 로직으로 옮긴다.
-    /// </summary>
-    private int ReadSlotNumber(JsonElement payload, string device)
-    {
-        if (!payload.TryGetProperty("coordinates", out JsonElement coordinates))
-        {
-            return 1;
-        }
-
-        int column = coordinates.GetProperty("column").GetInt32();
-        int row = coordinates.GetProperty("row").GetInt32();
-        return row * _launch.ColumnsFor(device) + column + 1;
-    }
-
-    private Task SetImageAsync(string context, byte[] png, CancellationToken cancellationToken)
+    public Task SetImageAsync(string context, byte[] png, CancellationToken cancellationToken)
     {
         var message = new
         {
@@ -96,10 +69,55 @@ internal sealed class StreamDockConnection
         return SendAsync(message, cancellationToken);
     }
 
+    private void Handle(string message)
+    {
+        using JsonDocument document = JsonDocument.Parse(message);
+        JsonElement root = document.RootElement;
+        string eventName = root.TryGetProperty("event", out JsonElement eventElement) ? eventElement.GetString() ?? "" : "";
+        string context = root.TryGetProperty("context", out JsonElement contextElement) ? contextElement.GetString() ?? "" : "";
+
+        switch (eventName)
+        {
+            case "willAppear":
+                if (TryReadPosition(root, out KeyPosition position))
+                {
+                    _controller.KeyAppeared(context, position);
+                }
+
+                break;
+            case "willDisappear":
+                _controller.KeyDisappeared(context);
+                break;
+        }
+    }
+
+    private static bool TryReadPosition(JsonElement root, out KeyPosition position)
+    {
+        position = default;
+        if (!root.TryGetProperty("payload", out JsonElement payload)
+            || !payload.TryGetProperty("coordinates", out JsonElement coordinates))
+        {
+            return false;
+        }
+
+        int column = coordinates.GetProperty("column").GetInt32();
+        int row = coordinates.GetProperty("row").GetInt32();
+        position = new KeyPosition(row, column);
+        return true;
+    }
+
     private async Task SendAsync(object message, CancellationToken cancellationToken)
     {
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(message);
-        await _socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, cancellationToken);
+        await _sendLock.WaitAsync(cancellationToken);
+        try
+        {
+            await _socket.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, cancellationToken);
+        }
+        finally
+        {
+            _sendLock.Release();
+        }
     }
 
     private async Task<string?> ReceiveAsync(CancellationToken cancellationToken)
@@ -113,7 +131,16 @@ internal sealed class StreamDockConnection
             if (result.MessageType == WebSocketMessageType.Close)
             {
                 Log.Write("Stream Dock이 연결을 닫음");
-                await _socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", cancellationToken);
+                await _sendLock.WaitAsync(cancellationToken);
+                try
+                {
+                    await _socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", cancellationToken);
+                }
+                finally
+                {
+                    _sendLock.Release();
+                }
+
                 return null;
             }
 

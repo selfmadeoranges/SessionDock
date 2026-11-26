@@ -5,10 +5,9 @@ if (args.Length == 2 && args[0] == "--render-samples")
 {
     Directory.CreateDirectory(args[1]);
     var renderer = new KeyRenderer();
-    for (int slot = 1; slot <= 4; slot++)
+    foreach ((string name, var view, bool lit) in ExampleSessions.All())
     {
-        byte[] png = renderer.Render(ExampleSessions.For(slot));
-        File.WriteAllBytes(Path.Combine(args[1], $"slot{slot}.png"), png);
+        File.WriteAllBytes(Path.Combine(args[1], name + ".png"), renderer.Render(view, lit));
     }
 
     return 0;
@@ -23,10 +22,24 @@ if (launch == null)
 
 Log.Write($"시작: port={launch.Port}, uuid={launch.PluginUuid}");
 
+var controller = new DockController();
+var connection = new StreamDockConnection(launch, controller);
+using var stop = new CancellationTokenSource();
+
 try
 {
-    var connection = new StreamDockConnection(launch);
-    await connection.RunAsync(CancellationToken.None);
+    await connection.ConnectAsync(stop.Token);
+
+    // Stream Dock이 연결을 닫거나 컨트롤러가 멈추면 둘 다 끝낸다.
+    Task receiving = connection.ReceiveLoopAsync(stop.Token);
+    Task controlling = controller.RunAsync(connection, stop.Token);
+    Task first = await Task.WhenAny(receiving, controlling);
+    stop.Cancel();
+    await first;
+}
+catch (OperationCanceledException)
+{
+    // 끝낼 때 취소한 것이다.
 }
 catch (Exception ex)
 {

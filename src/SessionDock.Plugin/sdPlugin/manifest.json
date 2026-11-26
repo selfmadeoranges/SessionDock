@@ -1,0 +1,39 @@
+{
+  "Actions": [
+    {
+      "UUID": "com.sessiondock.plugin.sessionkey",
+      "Name": "세션 키",
+      "Tooltip": "Claude Code·Codex 세션 하나의 상태를 보여줍니다",
+      "Icon": "images/action.png",
+      "States": [
+        {
+          "Image": "images/key.png"
+        }
+      ],
+      "Controllers": [
+        "Keypad"
+      ],
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false
+    }
+  ],
+  "SDKVersion": 1,
+  "Name": "SessionDock",
+  "Author": "SessionDock",
+  "Description": "Claude Code와 Codex 세션 상태를 키에 띄웁니다",
+  "Category": "SessionDock",
+  "CategoryIcon": "images/category.png",
+  "Icon": "images/category.png",
+  "CodePath": "SessionDock.Plugin.exe",
+  "CodePathWin": "SessionDock.Plugin.exe",
+  "Version": "0.1.0",
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    }
+  ],
+  "Software": {
+    "MinimumVersion": "2.10.179.426"
+  }
+}

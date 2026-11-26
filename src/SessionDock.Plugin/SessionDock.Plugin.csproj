@@ -1,0 +1,26 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\SessionDock.Core\SessionDock.Core.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <!-- Stream Dock이 실행하는 플러그인이라 콘솔 창을 띄우지 않는다. -->
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <!-- 키 이미지를 System.Drawing(GDI+)으로 그린다. -->
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <!-- manifest.json과 아이콘을 플러그인 폴더 루트로 복사한다. -->
+  <ItemGroup>
+    <None Include="sdPlugin\**\*">
+      <Link>%(RecursiveDir)%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </None>
+  </ItemGroup>
+
+</Project>

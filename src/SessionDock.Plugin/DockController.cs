@@ -188,6 +188,8 @@ internal sealed class DockController
                 _board.ApplyCodex(codex.Rollouts, codex.IndexLines);
             }
 
+            _board.CheckStalledTurns(batch.Now);
+
             if (!_hasAppliedFirstRecords)
             {
                 _hasAppliedFirstRecords = true;

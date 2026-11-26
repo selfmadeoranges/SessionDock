@@ -10,6 +10,9 @@ public sealed class SessionBoard
     // status가 idle이 돼도 이만큼은 응답 끝 기록을 기다린 뒤에 중단으로 본다.
     private const long InterruptGraceMs = 3000;
 
+    // 작업중인데 이만큼 기록이 없으면 앱이 비정상 종료된 것으로 보고 대기로 내린다.
+    private const long StalledTurnMs = 30 * 60 * 1000;
+
     private readonly Dictionary<string, TrackedSession> _sessions = new();
 
     // hook 이벤트는 CLI 세션 id로 온다. 데스크톱 앱 세션은 local_ id로 묶으므로 둘을 잇는다.
@@ -68,6 +71,43 @@ public sealed class SessionBoard
         }
 
         Arrange();
+    }
+
+    /// <summary>
+    /// 앱이 비정상 종료돼 응답 끝 신호가 오지 않은 작업중(입력 필요 포함) 세션을, 30분 동안 기록이 없으면 대기로 내린다.
+    /// 플러그인이 기록을 반영한 뒤 1초마다 부른다.
+    /// - 살아 있는 Claude 프로세스가 busy나 waiting이면 정말 일하거나 기다리는 중이라 내리지 않는다.
+    ///   서브에이전트가 오래 일하는 동안에도 부모 세션은 busy다. 프로세스가 죽으면 이미 대기가 되므로,
+    ///   Claude 쪽에서 여기서 내리는 건 hook 기록만 있고 status로 확인되지 않는 경우다.
+    /// - 기록 시각을 모르는 세션(LastRecordAt이 0)은 내리지 않는다. Codex 쪽은 모든 rollout 줄과 서브에이전트 기록으로
+    ///   기록 시각을 채워야 긴 작업을 잘못 내리지 않는데, 그 일은 Codex에 맡겼다(handoff-codex.md의 C3).
+    /// </summary>
+    public void CheckStalledTurns(long now)
+    {
+        foreach (TrackedSession session in _sessions.Values)
+        {
+            if (session.State != SessionState.Working && session.State != SessionState.NeedsInput)
+            {
+                continue;
+            }
+
+            if (session.LastRecordAt == 0)
+            {
+                continue;
+            }
+
+            bool confirmedByProcess = session.IsLive
+                && (session.ProcessStatus == ClaudeProcessRecord.BusyStatus || session.ProcessStatus == ClaudeProcessRecord.WaitingStatus);
+            if (confirmedByProcess)
+            {
+                continue;
+            }
+
+            if (now - session.LastRecordAt >= StalledTurnMs)
+            {
+                ChangeState(session, SessionState.Idle);
+            }
+        }
     }
 
     /// <summary>
@@ -254,6 +294,7 @@ public sealed class SessionBoard
             session.IsArchived = metadata.IsArchived;
             session.OpenLink = ClaudeMetadataRecord.AppLinkFor(metadata.SessionId);
             session.LastActivity = Math.Max(session.LastActivity, metadata.LastActivityAt);
+            session.LastRecordAt = Math.Max(session.LastRecordAt, metadata.LastActivityAt);
             if (!string.IsNullOrEmpty(metadata.CliSessionId))
             {
                 _keyByCliSessionId[metadata.CliSessionId] = session.Key;
@@ -291,6 +332,7 @@ public sealed class SessionBoard
             }
 
             session.LastActivity = Math.Max(session.LastActivity, process.UpdatedAt);
+            session.LastRecordAt = Math.Max(session.LastRecordAt, Math.Max(process.UpdatedAt, process.StatusUpdatedAt));
             processes.Add((session, process));
         }
 
@@ -335,6 +377,7 @@ public sealed class SessionBoard
             }
 
             session.LastActivity = Math.Max(session.LastActivity, hookEvent.Time);
+            session.LastRecordAt = Math.Max(session.LastRecordAt, hookEvent.Time);
 
             switch (hookEvent.EventName)
             {
@@ -673,6 +716,11 @@ public sealed class SessionBoard
         /// 마지막 활동 시각(밀리초). 칸 채우기와 밀어내기 순서에 쓴다.
         /// </summary>
         public long LastActivity { get; set; }
+
+        /// <summary>
+        /// 이 세션에 대한 기록이 마지막으로 생긴 시각(밀리초). 30분 기준에 쓴다. 0이면 모른다.
+        /// </summary>
+        public long LastRecordAt { get; set; }
 
         public bool WantsSlot { get; set; }
     }

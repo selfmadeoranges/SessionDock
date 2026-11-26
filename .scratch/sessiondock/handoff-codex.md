@@ -59,6 +59,16 @@ C2에서 쓸 곳:
 - 테스트: 데스크톱 앱 스레드 키를 누르면 링크가 나오고 완료가 대기로 바뀐다. 그 밖의 스레드는 링크 없이 대기로만 바뀐다.
 - 실제로 `codex://threads/<id>`가 그 스레드를 여는지는 사용자에게 확인을 부탁한다. 열리지 않으면 `codex://`(앱만 앞으로)로 바꾸는 것을 제안한다.
 
+### C3. Codex 쪽 기록 시각 채우기 (티켓 06의 30분 기준)
+
+Claude가 공통 부분 `SessionBoard.CheckStalledTurns(now)`를 만들었다. 작업중(입력 필요 포함)인 세션의 `TrackedSession.LastRecordAt`이 30분 넘게 지나면 대기로 내린다. `LastRecordAt`이 0인 세션은 건너뛰어서, 지금은 Codex 세션에 30분 기준이 걸리지 않는다. Codex는 프로세스 확인이 없어서 앱이 비정상 종료되면 `task_complete`가 오지 않아 작업중으로 계속 남는다. 그래서 Codex에 꼭 필요한 기준이다.
+
+- `ApplyCodexRollout`에서 rollout의 모든 줄(턴 이벤트뿐 아니라 도구 호출, 메시지 등)의 시각으로 `LastRecordAt`을 갱신한다. 지금 `LastActivity`는 턴 시작과 끝에서만 갱신돼서, 그대로 쓰면 30분 넘게 걸리는 긴 Codex 작업이 중간에 대기로 잘못 내려간다.
+- 서브에이전트 스레드의 rollout(`source`가 부모를 가리키는 객체)에 줄이 생기면 부모 스레드의 `LastRecordAt`도 갱신한다. 부모가 서브에이전트를 기다리는 동안 부모 rollout은 조용할 수 있다.
+- `CheckStalledTurns`는 고칠 필요가 없다. `LastRecordAt`만 채우면 Codex 세션에도 30분 기준이 걸린다.
+- 테스트: `tests/SessionDock.Core.Tests/SessionBoardStalledTests.cs`의 `Codex_working_session_is_not_timed_out_until_codex_records_every_line`는 이 일이 끝나면 바뀌어야 한다. Codex 테스트 파일로 옮겨서 "30분 동안 rollout 줄이 없으면 대기", "서브에이전트 rollout 줄이 생기면 유지"로 바꾼다.
+- C3는 C1, C2와 상관없이 시작할 수 있다. 공통 부분은 이 작업이 master에 커밋된 뒤에 보인다.
+
 ## 파일 담당
 
 같은 파일을 동시에 고치지 않도록 나눈다.

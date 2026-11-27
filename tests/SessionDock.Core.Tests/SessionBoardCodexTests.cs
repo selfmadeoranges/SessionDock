@@ -4,6 +4,157 @@ namespace SessionDock.Core.Tests;
 
 public class SessionBoardCodexTests
 {
+    public static TheoryData<string> ActivityRecords => new()
+    {
+        ToolCall(25),
+        ToolResult(25),
+        AgentMessage(25, "(가짜 응답)"),
+        UserMessage(25, "가짜 다음 메시지"),
+        TokenCount(25),
+        ThreadSettingsApplied(25),
+    };
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Codex_working_session_becomes_idle_after_thirty_minutes_without_records(bool fromHistory)
+    {
+        var board = BoardWithSlots(1);
+        if (fromHistory)
+        {
+            board.ApplyCodex(new[] { ReadFromStart("rollout-a.jsonl", SessionMeta("thread-a", 1), TaskStarted(2)) }, NoIndex);
+        }
+        else
+        {
+            board.ApplyCodex(new[] { ReadFromStart("rollout-a.jsonl", SessionMeta("thread-a", 1)) }, NoIndex);
+            board.ApplyCodex(new[] { ReadAppended("rollout-a.jsonl", TaskStarted(2)) }, NoIndex);
+        }
+
+        board.CheckStalledTurns(ClaudeFiles.Minutes(32) - 1);
+        Assert.Equal(SessionState.Working, board.Slots[0].State);
+
+        board.CheckStalledTurns(ClaudeFiles.Minutes(32));
+        Assert.Equal(SessionState.Idle, board.Slots[0].State);
+        Assert.Equal("codex://threads/thread-a", board.Press(1));
+    }
+
+    [Theory]
+    [MemberData(nameof(ActivityRecords))]
+    public void Every_kind_of_rollout_record_restarts_the_thirty_minutes(string activity)
+    {
+        var board = BoardWithSlots(1);
+        board.ApplyCodex(new[] { ReadFromStart("rollout-a.jsonl", SessionMeta("thread-a", 1), TaskStarted(2)) }, NoIndex);
+
+        board.ApplyCodex(new[] { ReadAppended("rollout-a.jsonl", activity) }, NoIndex);
+
+        board.CheckStalledTurns(ClaudeFiles.Minutes(55) - 1);
+        Assert.Equal(SessionState.Working, board.Slots[0].State);
+        board.CheckStalledTurns(ClaudeFiles.Minutes(55));
+        Assert.Equal(SessionState.Idle, board.Slots[0].State);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Subagent_records_keep_the_parent_working_regardless_of_file_order(bool childFirst)
+    {
+        var parent = ReadFromStart("rollout-parent.jsonl", SessionMeta("parent", 1), TaskStarted(2));
+        var child = ReadFromStart("rollout-child.jsonl", SubagentMeta("child", "parent", 3), TaskStarted(4), TaskComplete(60));
+        var board = BoardWithSlots(2);
+        // 부모 파일을 나중에 읽어도 앞서 본 서브에이전트의 시각을 반영한다.
+        board.ApplyCodex(new[] { childFirst ? child : parent }, NoIndex);
+        board.ApplyCodex(new[] { childFirst ? parent : child }, NoIndex);
+
+        board.CheckStalledTurns(ClaudeFiles.Minutes(90) - 1);
+
+        Assert.Equal(SessionState.Working, board.Slots[0].State);
+        Assert.True(board.Slots[1].IsEmpty);
+
+        board.CheckStalledTurns(ClaudeFiles.Minutes(90));
+        Assert.Equal(SessionState.Idle, board.Slots[0].State);
+    }
+
+    [Fact]
+    public void Nested_subagent_records_reach_the_root_without_affecting_an_unrelated_session()
+    {
+        var board = BoardWithSlots(3);
+        board.ApplyCodex(new[]
+        {
+            ReadFromStart("rollout-a.jsonl", SessionMeta("thread-a", 1), TaskStarted(2)),
+            ReadFromStart("rollout-b.jsonl", SessionMeta("thread-b", 2), TaskStarted(2)),
+            ReadFromStart("rollout-grandchild.jsonl", SubagentMeta("grandchild", "child", 4), ToolCall(60)),
+            ReadFromStart("rollout-child.jsonl", SubagentMeta("child", "thread-b", 3)),
+        }, NoIndex);
+
+        board.CheckStalledTurns(ClaudeFiles.Minutes(89));
+
+        Assert.Equal(SessionState.Idle, board.Slots[0].State);
+        Assert.Equal(SessionState.Working, board.Slots[1].State);
+        Assert.True(board.Slots[2].IsEmpty);
+
+        board.CheckStalledTurns(ClaudeFiles.Minutes(90));
+        Assert.Equal(SessionState.Idle, board.Slots[1].State);
+    }
+
+    [Fact]
+    public void Old_or_invalid_record_times_do_not_move_the_timeout_back_or_forward()
+    {
+        var board = BoardWithSlots(1);
+        board.ApplyCodex(new[] { ReadFromStart("rollout-a.jsonl", SessionMeta("thread-a", 1), TaskStarted(2), TokenCount(25)) }, NoIndex);
+        board.ApplyCodex(new[] { ReadAppended("rollout-a.jsonl",
+            TokenCount(10),
+            "{ 깨진 줄",
+            "{\"timestamp\":\"잘못된 시각\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\"}}",
+            "{\"type\":\"response_item\",\"payload\":{\"timestamp\":\"2099-01-01T00:00:00Z\"}}") }, NoIndex);
+
+        board.CheckStalledTurns(ClaudeFiles.Minutes(55) - 1);
+        Assert.Equal(SessionState.Working, board.Slots[0].State);
+        board.CheckStalledTurns(ClaudeFiles.Minutes(55));
+        Assert.Equal(SessionState.Idle, board.Slots[0].State);
+    }
+
+    [Fact]
+    public void Grandchild_activity_still_reaches_the_parent_when_the_intermediate_rollout_disappears()
+    {
+        var board = BoardWithSlots(2);
+        board.ApplyCodex(new[]
+        {
+            ReadFromStart("rollout-parent.jsonl", SessionMeta("parent", 1), TaskStarted(2)),
+            ReadFromStart("rollout-child.jsonl", SubagentMeta("child", "parent", 3)),
+            ReadFromStart("rollout-grandchild.jsonl", SubagentMeta("grandchild", "child", 4)),
+        }, NoIndex);
+
+        board.ApplyCodex(new[] { ReadAppended("rollout-grandchild.jsonl", ToolResult(60)) }, NoIndex,
+            removedFiles: new[] { "rollout-child.jsonl" });
+        board.CheckStalledTurns(ClaudeFiles.Minutes(89));
+
+        Assert.Equal(SessionState.Working, board.Slots[0].State);
+        Assert.True(board.Slots[1].IsEmpty);
+        board.CheckStalledTurns(ClaudeFiles.Minutes(90));
+        Assert.Equal(SessionState.Idle, board.Slots[0].State);
+    }
+
+    [Fact]
+    public void Subagent_activity_does_not_recreate_an_archived_parent_or_change_a_completed_parent()
+    {
+        var board = BoardWithSlots(2);
+        board.ApplyCodex(new[]
+        {
+            ReadFromStart("rollout-parent.jsonl", SessionMeta("parent", 1), TaskStarted(2)),
+            ReadFromStart("rollout-child.jsonl", SubagentMeta("child", "parent", 3)),
+        }, NoIndex);
+        board.ApplyCodex(new[] { ReadAppended("rollout-parent.jsonl", TaskComplete(4)) }, NoIndex);
+
+        board.ApplyCodex(new[] { ReadAppended("rollout-child.jsonl", ToolCall(60)) }, NoIndex);
+        board.CheckStalledTurns(ClaudeFiles.Minutes(180));
+        Assert.Equal(SessionState.Done, board.Slots[0].State);
+
+        board.ApplyCodex(new[] { ReadAppended("rollout-child.jsonl", ToolResult(181)) }, NoIndex,
+            removedFiles: new[] { "rollout-parent.jsonl" });
+
+        Assert.All(board.Slots, slot => Assert.True(slot.IsEmpty));
+    }
+
     private static readonly string[] NoIndex = Array.Empty<string>();
 
     private static SessionBoard BoardWithSlots(int slotCount)

@@ -150,6 +150,27 @@ internal static class CodexFiles
         });
     }
 
+    public static string ToolCall(int minute, string arguments = "{}")
+    {
+        return Line(minute, "response_item", new Dictionary<string, object?>
+        {
+            ["type"] = "function_call",
+            ["name"] = "example_tool",
+            ["arguments"] = arguments,
+            ["call_id"] = "call-1",
+        });
+    }
+
+    public static string ToolResult(int minute)
+    {
+        return Line(minute, "response_item", new Dictionary<string, object?>
+        {
+            ["type"] = "function_call_output",
+            ["call_id"] = "call-1",
+            ["output"] = "(가짜 도구 결과)",
+        });
+    }
+
     /// <summary>
     /// 앱에서 스레드를 열 때 덧붙는 event_msg. 턴이 아니다.
     /// </summary>

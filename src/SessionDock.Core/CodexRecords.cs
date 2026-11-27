@@ -10,7 +10,13 @@ namespace SessionDock.Core;
 /// <param name="FilePath">rollout 파일 경로. 같은 파일에서 읽은 줄을 묶는 데만 쓴다.</param>
 /// <param name="FromStart">파일 처음부터 읽은 줄인지. 처음부터 읽은 줄은 첫 줄이 session_meta이고, 파일이 생긴 뒤로 쌓인 지난 기록이다.</param>
 /// <param name="Lines">새로 읽은 줄. 줄바꿈으로 끝난 줄만 넣고, 사용자 메시지는 제목에 필요한 부분만 남긴다.</param>
-public sealed record CodexRolloutLines(string FilePath, bool FromStart, IReadOnlyList<string> Lines);
+public sealed record CodexRolloutLines(string FilePath, bool FromStart, IReadOnlyList<string> Lines)
+{
+    /// <summary>
+    /// 이번에 읽은 모든 줄의 마지막 기록 시각(밀리초). 본문을 버린 줄도 포함하며, 0이면 Lines에서 구한다.
+    /// </summary>
+    public long LastRecordAt { get; init; }
+}
 
 /// <summary>
 /// Codex rollout 기록에서 핵심 로직이 읽는 줄을 고른다.
@@ -29,6 +35,49 @@ public static class CodexRollout
         "\"" + TaskCompleteType + "\"",
         "\"" + TurnAbortedType + "\"",
     };
+
+    /// <summary>
+    /// 본문을 보관하지 않고 UTF-8 줄의 최상위 timestamp만 읽는다. 보통 첫 필드이므로 큰 본문은 해석하지 않는다.
+    /// </summary>
+    public static long ReadTime(ReadOnlySpan<byte> line)
+    {
+        try
+        {
+            var reader = new Utf8JsonReader(line);
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject)
+            {
+                return 0;
+            }
+
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                if (reader.TokenType != JsonTokenType.PropertyName)
+                {
+                    return 0;
+                }
+
+                bool isTimestamp = reader.ValueTextEquals("timestamp");
+                if (!reader.Read())
+                {
+                    return 0;
+                }
+
+                if (isTimestamp)
+                {
+                    return reader.TokenType == JsonTokenType.String && reader.TryGetDateTimeOffset(out DateTimeOffset time)
+                        ? time.ToUnixTimeMilliseconds()
+                        : 0;
+                }
+
+                reader.Skip();
+            }
+        }
+        catch (JsonException)
+        {
+        }
+
+        return 0;
+    }
 
     /// <summary>
     /// 메타데이터나 턴 이벤트일 수 있는 줄인지 문자열로 빠르게 본다. 사용자 메시지 제목은 <see cref="ReadUserTitle"/>로 따로 읽는다.
@@ -158,7 +207,7 @@ public static class CodexRollout
 /// <summary>
 /// rollout 파일 첫 줄(type이 session_meta)에 적힌 스레드 정보.
 /// </summary>
-internal sealed record CodexSessionMeta(string ThreadId, string Cwd, string? Originator, bool IsConversation, long Time)
+internal sealed record CodexSessionMeta(string ThreadId, string Cwd, string? Originator, bool IsConversation, long Time, string? ParentThreadId)
 {
     // 사람이 대화하는 스레드의 source. vscode는 Codex 데스크톱 앱과 VS Code 확장, cli는 터미널(codex-tui)이다.
     // 서브에이전트는 source가 {"subagent": {...}} 객체라서 문자열로 읽히지 않는다. 일회성 실행(codex exec)은 "exec"다.
@@ -194,12 +243,25 @@ internal sealed record CodexSessionMeta(string ThreadId, string Cwd, string? Ori
             && ConversationSources.Contains(source)
             && ConversationThreadSources.Contains(threadSource);
 
+        string? parentThreadId = null;
+        if (payload.TryGetProperty("source", out JsonElement sourceObject) && sourceObject.ValueKind == JsonValueKind.Object
+            && sourceObject.TryGetProperty("subagent", out JsonElement subagent) && subagent.ValueKind == JsonValueKind.Object
+            && subagent.TryGetProperty("thread_spawn", out JsonElement spawn) && spawn.ValueKind == JsonValueKind.Object)
+        {
+            parentThreadId = JsonFields.String(spawn, "parent_thread_id");
+            if (string.IsNullOrWhiteSpace(parentThreadId))
+            {
+                parentThreadId = null;
+            }
+        }
+
         return new CodexSessionMeta(
             threadId,
             JsonFields.String(payload, "cwd") ?? "",
             JsonFields.String(payload, "originator"),
             isConversation,
-            CodexRollout.TimeOf(root));
+            CodexRollout.TimeOf(root),
+            parentThreadId);
     }
 }
 

@@ -1,6 +1,5 @@
 using static SessionDock.Core.Tests.BoardHelper;
 using static SessionDock.Core.Tests.ClaudeFiles;
-using static SessionDock.Core.Tests.CodexFiles;
 
 namespace SessionDock.Core.Tests;
 
@@ -91,20 +90,5 @@ public class SessionBoardStalledTests
         board.CheckStalledTurns(At(Minutes(180)));
 
         Assert.Equal(SessionState.NeedsInput, board.Slots[0].State);
-    }
-
-    [Fact]
-    public void Codex_working_session_is_not_timed_out_until_codex_records_every_line()
-    {
-        // Codex 쪽 기록 시각(모든 rollout 줄과 서브에이전트 기록)을 채우는 일은 Codex에 맡긴 C3다.
-        // 그 전까지는 긴 Codex 작업이 잘못 대기로 내려가지 않도록 30분 기준에서 뺀다.
-        var board = BoardWithSlots(1);
-        board.ApplyCodex(new[] { ReadFromStart("rollout-a.jsonl", SessionMeta("thread-a", 1)) }, Array.Empty<string>());
-        board.ApplyCodex(new[] { ReadAppended("rollout-a.jsonl", TaskStarted(2)) }, Array.Empty<string>());
-        Assert.Equal(SessionState.Working, board.Slots[0].State);
-
-        board.CheckStalledTurns(At(Minutes(180)));
-
-        Assert.Equal(SessionState.Working, board.Slots[0].State);
     }
 }

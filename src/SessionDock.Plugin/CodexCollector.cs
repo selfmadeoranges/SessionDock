@@ -54,7 +54,7 @@ internal sealed class CodexCollector
 
         if (File.Exists(_indexPath))
         {
-            ReadNewLines(_indexPath, changes.IndexLines, keepOnlyUseful: false);
+            ReadNewLines(_indexPath, changes.IndexLines, keepOnlyUseful: false, out _);
         }
 
         ReadAppTitles(changes.IndexLines);
@@ -134,10 +134,10 @@ internal sealed class CodexCollector
 
             seen.Add(path);
             var lines = new List<string>();
-            bool? fromStart = ReadNewLines(path, lines, keepOnlyUseful: true);
-            if (fromStart != null && lines.Count > 0)
+            bool? fromStart = ReadNewLines(path, lines, keepOnlyUseful: true, out long lastRecordAt);
+            if (fromStart != null && (lines.Count > 0 || lastRecordAt > 0))
             {
-                rollouts.Add(new CodexRolloutLines(path, fromStart.Value, lines));
+                rollouts.Add(new CodexRolloutLines(path, fromStart.Value, lines) { LastRecordAt = lastRecordAt });
             }
         }
 
@@ -159,8 +159,9 @@ internal sealed class CodexCollector
     /// </summary>
     /// <param name="keepOnlyUseful">참이면 핵심 로직이 쓰지 않는 rollout 줄은 버린다.</param>
     /// <returns>처음부터 읽었으면 참. 파일을 열지 못했으면 null이고, 읽은 위치는 그대로 둔다.</returns>
-    private bool? ReadNewLines(string path, List<string> lines, bool keepOnlyUseful)
+    private bool? ReadNewLines(string path, List<string> lines, bool keepOnlyUseful, out long lastRecordAt)
     {
+        lastRecordAt = 0;
         _offsets.TryGetValue(path, out long offset);
         try
         {
@@ -193,6 +194,12 @@ internal sealed class CodexCollector
 
                     pending.Write(buffer, start, newline - start);
                     nextLineStart += pending.Length + 1;
+                    if (keepOnlyUseful)
+                    {
+                        // 본문을 버리는 도구 호출·응답·후속 메시지도 30분 기준에는 포함한다.
+                        lastRecordAt = Math.Max(lastRecordAt, CodexRollout.ReadTime(pending.GetBuffer().AsSpan(0, (int)pending.Length)));
+                    }
+
                     string line = Encoding.UTF8.GetString(pending.GetBuffer(), 0, (int)pending.Length).TrimEnd('\r');
                     pending.SetLength(0);
                     start = newline + 1;

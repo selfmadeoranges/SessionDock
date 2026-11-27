@@ -29,8 +29,13 @@ public sealed class SessionBoard
     // Codex 첫 기록(플러그인을 시작할 때 읽은 지난 기록)을 반영했는지. 그 뒤로 칸 밖에서 작업을 시작한 Codex 세션만 칸을 원한다.
     private bool _hasReceivedCodexRecords;
 
-    // rollout 파일 경로마다 그 파일이 기록하는 Codex 스레드 id. 칸을 받지 않는 스레드(서브에이전트, 일회성 실행)의 파일은 null이다.
+    // rollout 파일마다 스레드 id. 서브에이전트도 시각을 부모에게 전달하려고 기억하며, 일회성 실행은 null이다.
     private readonly Dictionary<string, string?> _codexThreadByFile = new(StringComparer.OrdinalIgnoreCase);
+
+    // 서브에이전트의 부모와 스레드별 마지막 기록 시각. 부모 파일을 나중에 읽어도 시각을 잃지 않는다.
+    // 중간 서브에이전트의 파일이 사라져도 그 아래에서 계속 일하는 서브에이전트를 위해 부모 연결은 남긴다.
+    private readonly Dictionary<string, string> _codexParentByThread = new();
+    private readonly Dictionary<string, long> _codexLastRecordAtByThread = new();
 
     // Codex 스레드 id마다 제목 색인의 thread_name. 같은 id가 여러 번 나오면 나중 줄이 이긴다.
     private readonly Dictionary<string, string?> _codexTitles = new();
@@ -160,6 +165,7 @@ public sealed class SessionBoard
                     if (removedThreadId != null)
                     {
                         Forget(removedThreadId);
+                        _codexLastRecordAtByThread.Remove(removedThreadId);
                     }
                 }
             }
@@ -178,6 +184,8 @@ public sealed class SessionBoard
         {
             ApplyCodexRollout(rollout);
         }
+
+        UpdateCodexRecordTimes();
 
         foreach (TrackedSession session in _sessions.Values)
         {
@@ -207,10 +215,28 @@ public sealed class SessionBoard
             _codexThreadByFile[rollout.FilePath] = AddCodexThread(rollout.Lines);
         }
 
-        // session_meta를 아직 보지 못한 파일이거나, 칸을 받지 않는 스레드의 파일이면 건너뛴다.
+        // session_meta를 아직 보지 못한 파일이나 일회성 실행은 건너뛴다.
         if (!_codexThreadByFile.TryGetValue(rollout.FilePath, out string? threadId)
-            || threadId == null
-            || !_sessions.TryGetValue(threadId, out TrackedSession? session))
+            || threadId == null)
+        {
+            return;
+        }
+
+        long lastRecordAt = rollout.LastRecordAt;
+        foreach (string line in rollout.Lines)
+        {
+            using System.Text.Json.JsonDocument? record = JsonFields.ParseObject(line);
+            if (record != null)
+            {
+                lastRecordAt = Math.Max(lastRecordAt, CodexRollout.TimeOf(record.RootElement));
+            }
+        }
+
+        _codexLastRecordAtByThread.TryGetValue(threadId, out long previousTime);
+        _codexLastRecordAtByThread[threadId] = Math.Max(previousTime, lastRecordAt);
+
+        // 서브에이전트는 자체 칸이나 상태를 만들지 않고 기록 시각만 부모에게 전달한다.
+        if (!_sessions.TryGetValue(threadId, out TrackedSession? session))
         {
             return;
         }
@@ -265,9 +291,32 @@ public sealed class SessionBoard
         }
     }
 
+    private void UpdateCodexRecordTimes()
+    {
+        foreach ((string threadId, long time) in _codexLastRecordAtByThread)
+        {
+            string currentId = threadId;
+            var visited = new HashSet<string>();
+            while (visited.Add(currentId))
+            {
+                if (_sessions.TryGetValue(currentId, out TrackedSession? session) && session.Agent == AgentKind.Codex)
+                {
+                    session.LastRecordAt = Math.Max(session.LastRecordAt, time);
+                }
+
+                if (!_codexParentByThread.TryGetValue(currentId, out string? parentId))
+                {
+                    break;
+                }
+
+                currentId = parentId;
+            }
+        }
+    }
+
     /// <summary>
     /// 처음부터 읽은 rollout 줄에서 session_meta를 찾아 그 스레드를 세션으로 올리고, 스레드 id를 돌려준다.
-    /// 칸을 받지 않는 스레드(서브에이전트, 일회성 실행)이거나 session_meta가 없으면 null이다.
+    /// 서브에이전트는 부모만 기억하고 자체 세션을 만들지 않는다. 일회성 실행이거나 session_meta가 없으면 null이다.
     /// </summary>
     private string? AddCodexThread(IReadOnlyList<string> lines)
     {
@@ -284,9 +333,18 @@ public sealed class SessionBoard
                 continue;
             }
 
+            if (meta.ParentThreadId != null)
+            {
+                _codexParentByThread[meta.ThreadId] = meta.ParentThreadId;
+            }
+            else
+            {
+                _codexParentByThread.Remove(meta.ThreadId);
+            }
+
             if (!meta.IsConversation)
             {
-                return null;
+                return meta.ParentThreadId != null ? meta.ThreadId : null;
             }
 
             // GetOrAdd를 쓰지 않는다. Codex 세션은 처음 보였다고 칸을 원하지 않고, 작업을 시작해야 원한다.

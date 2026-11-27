@@ -33,6 +33,9 @@ public sealed class SessionBoard
     // Codex 스레드 id마다 제목 색인의 thread_name. 같은 id가 여러 번 나오면 나중 줄이 이긴다.
     private readonly Dictionary<string, string?> _codexTitles = new();
 
+    // 제목 색인에 이름이 없을 때 쓰는 첫 사용자 메시지의 첫 줄. 최대 80자만 메모리에 둔다.
+    private readonly Dictionary<string, string> _codexFirstUserTitles = new();
+
     public IReadOnlyList<SlotView> Slots
     {
         get
@@ -161,11 +164,19 @@ public sealed class SessionBoard
 
         foreach (TrackedSession session in _sessions.Values)
         {
-            // Codex 세션은 제목 색인의 thread_name이 앱 사이드바 제목이다.
-            if (session.Agent == AgentKind.Codex && _codexTitles.TryGetValue(session.Key, out string? title))
+            if (session.Agent != AgentKind.Codex)
             {
-                session.MetadataTitle = title;
+                continue;
             }
+
+            // 제목 색인의 이름을 우선하고, 없으면 첫 사용자 메시지로 대신한다.
+            _codexTitles.TryGetValue(session.Key, out string? title);
+            if (string.IsNullOrWhiteSpace(title))
+            {
+                _codexFirstUserTitles.TryGetValue(session.Key, out title);
+            }
+
+            session.MetadataTitle = title;
         }
 
         _hasReceivedCodexRecords = true;
@@ -193,6 +204,15 @@ public sealed class SessionBoard
         SessionState state = isHistory ? SessionState.Idle : session.State;
         foreach (string line in rollout.Lines)
         {
+            if (!_codexFirstUserTitles.ContainsKey(threadId))
+            {
+                string? title = CodexRollout.ReadUserTitle(line);
+                if (title != null)
+                {
+                    _codexFirstUserTitles.Add(threadId, title);
+                }
+            }
+
             if (!CodexRollout.MayBeUseful(line))
             {
                 continue;
@@ -258,6 +278,15 @@ public sealed class SessionBoard
             {
                 session = new TrackedSession(meta.ThreadId, AgentKind.Codex);
                 _sessions.Add(meta.ThreadId, session);
+            }
+
+            if (meta.Originator == "Codex Desktop" || meta.Originator == "codex_work_desktop")
+            {
+                session.OpenLink = "codex://threads/" + meta.ThreadId;
+            }
+            else
+            {
+                session.OpenLink = null;
             }
 
             session.ProjectName = ProjectFolder.NameOf(meta.Cwd);

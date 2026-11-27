@@ -1,10 +1,11 @@
 using System.Text;
+using System.Text.Json;
 using SessionDock.Core;
 
 namespace SessionDock.Plugin;
 
 /// <summary>
-/// 핵심 로직에 넘길 Codex 쪽 원본.
+/// 핵심 로직에 넘길 Codex 쪽 기록. 사용자 메시지는 제목에 필요한 부분만 남긴다.
 /// </summary>
 internal sealed record CodexChanges(List<CodexRolloutLines> Rollouts, List<string> IndexLines);
 
@@ -28,6 +29,9 @@ internal sealed class CodexCollector
 
     // 파일마다 다음에 읽을 위치(바이트). 줄바꿈으로 끝난 줄까지만 읽고, 앱이 쓰는 중인 마지막 줄은 다음에 읽는다.
     private readonly Dictionary<string, long> _offsets = new(StringComparer.OrdinalIgnoreCase);
+
+    // 첫 사용자 메시지의 제목을 이미 전달한 파일. 이후 메시지는 모으지 않는다.
+    private readonly HashSet<string> _filesWithUserTitle = new(StringComparer.OrdinalIgnoreCase);
 
     public CodexChanges Collect()
     {
@@ -73,6 +77,7 @@ internal sealed class CodexCollector
             if (path != _indexPath && !seen.Contains(path))
             {
                 _offsets.Remove(path);
+                _filesWithUserTitle.Remove(path);
             }
         }
     }
@@ -95,6 +100,7 @@ internal sealed class CodexCollector
             }
 
             bool fromStart = offset == 0;
+            bool hasUserTitle = !fromStart && _filesWithUserTitle.Contains(path);
             stream.Seek(offset, SeekOrigin.Begin);
 
             // 줄바꿈을 아직 만나지 못한 줄의 앞부분. UTF-8에서 줄바꿈 바이트는 다른 글자의 일부가 되지 않으므로 바이트로 나눠도 된다.
@@ -125,9 +131,37 @@ internal sealed class CodexCollector
                         continue;
                     }
 
-                    if (keepOnlyUseful && !CodexRollout.MayBeUseful(line))
+                    if (keepOnlyUseful)
                     {
-                        continue;
+                        if (!hasUserTitle)
+                        {
+                            string? title = CodexRollout.ReadUserTitle(line);
+                            if (title != null)
+                            {
+                                hasUserTitle = true;
+                                // 본문 전체를 목록에 담지 않고, 제목으로 쓸 부분만 같은 메시지 구조로 넘긴다.
+                                lines.Add(JsonSerializer.Serialize(new
+                                {
+                                    type = "response_item",
+                                    payload = new
+                                    {
+                                        type = "message",
+                                        role = "user",
+                                        content = new[] { new { type = "input_text", text = title } },
+                                        internal_chat_message_metadata_passthrough = new
+                                        {
+                                            content_item_metadata = new[] { new { provenance = new { type = "user" } } },
+                                        },
+                                    },
+                                }));
+                                continue;
+                            }
+                        }
+
+                        if (!CodexRollout.MayBeUseful(line))
+                        {
+                            continue;
+                        }
                     }
 
                     lines.Add(line);
@@ -135,6 +169,15 @@ internal sealed class CodexCollector
             }
 
             _offsets[path] = nextLineStart;
+            if (hasUserTitle)
+            {
+                _filesWithUserTitle.Add(path);
+            }
+            else
+            {
+                _filesWithUserTitle.Remove(path);
+            }
+
             return fromStart;
         }
         catch (IOException)

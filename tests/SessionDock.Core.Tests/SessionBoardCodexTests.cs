@@ -23,6 +23,76 @@ public class SessionBoardCodexTests
         return board.Slots.Select(slot => slot.State).ToArray();
     }
 
+    [Theory]
+    [InlineData("Codex Desktop")]
+    [InlineData("codex_work_desktop")]
+    public void Pressing_a_done_codex_desktop_session_opens_it_and_acknowledges_it(string originator)
+    {
+        var board = BoardWithSlots(1);
+        board.ApplyCodex(
+            new[] { ReadFromStart("rollout-a.jsonl", SessionMeta("thread-a", 1, originator: originator)) },
+            NoIndex);
+        board.ApplyCodex(new[] { ReadAppended("rollout-a.jsonl", TaskStarted(2), TaskComplete(3)) }, NoIndex);
+        Assert.Equal(SessionState.Done, board.Slots[0].State);
+
+        string? link = board.Press(1);
+
+        Assert.Equal("codex://threads/thread-a", link);
+        Assert.Equal(SessionState.Idle, board.Slots[0].State);
+    }
+
+    [Theory]
+    [InlineData("Codex Desktop")]
+    [InlineData("codex_work_desktop")]
+    public void Pressing_a_working_codex_desktop_session_opens_it_and_keeps_it_working(string originator)
+    {
+        var board = BoardWithSlots(1);
+        board.ApplyCodex(
+            new[] { ReadFromStart("rollout-a.jsonl", SessionMeta("thread-a", 1, originator: originator), TaskStarted(2)) },
+            NoIndex);
+
+        string? link = board.Press(1);
+
+        Assert.Equal("codex://threads/thread-a", link);
+        Assert.Equal(SessionState.Working, board.Slots[0].State);
+    }
+
+    [Theory]
+    [InlineData("codex_vscode", "vscode")]
+    [InlineData("codex-tui", "cli")]
+    [InlineData("unknown", "vscode")]
+    [InlineData("codex desktop", "vscode")]
+    [InlineData("", "vscode")]
+    [InlineData(null, "vscode")]
+    public void Pressing_other_codex_sessions_only_acknowledges_them(string? originator, string source)
+    {
+        var board = BoardWithSlots(1);
+        board.ApplyCodex(
+            new[] { ReadFromStart("rollout-a.jsonl", SessionMeta("thread-a", 1, source: source, originator: originator)) },
+            NoIndex);
+        board.ApplyCodex(new[] { ReadAppended("rollout-a.jsonl", TaskStarted(2), TaskComplete(3)) }, NoIndex);
+        Assert.Equal(SessionState.Done, board.Slots[0].State);
+
+        string? link = board.Press(1);
+
+        Assert.Null(link);
+        Assert.Equal(SessionState.Idle, board.Slots[0].State);
+    }
+
+    [Fact]
+    public void Rereading_metadata_without_a_desktop_originator_clears_the_open_link()
+    {
+        var board = BoardWithSlots(1);
+        board.ApplyCodex(new[] { ReadFromStart("rollout-a.jsonl", SessionMeta("thread-a", 1)) }, NoIndex);
+        Assert.Equal("codex://threads/thread-a", board.Press(1));
+
+        board.ApplyCodex(
+            new[] { ReadFromStart("rollout-a.jsonl", SessionMeta("thread-a", 1, source: "cli", originator: "codex-tui")) },
+            NoIndex);
+
+        Assert.Null(board.Press(1));
+    }
+
     [Fact]
     public void Codex_session_shows_the_gpt_badge_its_title_and_its_project()
     {
@@ -39,7 +109,7 @@ public class SessionBoardCodexTests
     }
 
     [Fact]
-    public void Thread_missing_from_the_title_index_shows_new_session()
+    public void Thread_without_an_index_title_or_user_message_shows_new_session()
     {
         var board = BoardWithSlots(1);
 
@@ -47,6 +117,160 @@ public class SessionBoardCodexTests
 
         Assert.False(board.Slots[0].HasTitle);
         Assert.Equal("새 세션", board.Slots[0].DisplayTitle);
+    }
+
+    [Fact]
+    public void Thread_missing_from_the_title_index_uses_its_first_user_message()
+    {
+        var board = BoardWithSlots(1);
+
+        board.ApplyCodex(
+            new[]
+            {
+                ReadFromStart("rollout-a.jsonl", SessionMeta("thread-a", 1),
+                    UserMessage(2, "가짜 첫 메시지"), UserMessage(3, "가짜 두 번째 메시지")),
+            },
+            NoIndex);
+
+        Assert.True(board.Slots[0].HasTitle);
+        Assert.Equal("가짜 첫 메시지", board.Slots[0].DisplayTitle);
+    }
+
+    [Fact]
+    public void Index_title_takes_priority_over_the_first_user_message()
+    {
+        var board = BoardWithSlots(1);
+
+        board.ApplyCodex(
+            new[] { ReadFromStart("rollout-a.jsonl", SessionMeta("thread-a", 1), UserMessage(2, "가짜 첫 메시지")) },
+            new[] { IndexLine("thread-a", "색인 제목", 3) });
+
+        Assert.Equal("색인 제목", board.Slots[0].DisplayTitle);
+    }
+
+    [Fact]
+    public void Index_updates_override_the_fallback_and_a_blank_name_restores_it()
+    {
+        var board = BoardWithSlots(1);
+        board.ApplyCodex(
+            new[] { ReadFromStart("rollout-a.jsonl", SessionMeta("thread-a", 1), UserMessage(2, "가짜 첫 메시지")) },
+            NoIndex);
+
+        board.ApplyCodex(Array.Empty<CodexRolloutLines>(), new[] { IndexLine("thread-a", "나중 색인 제목", 3) });
+        Assert.Equal("나중 색인 제목", board.Slots[0].DisplayTitle);
+
+        board.ApplyCodex(Array.Empty<CodexRolloutLines>(), new[] { IndexLine("thread-a", "  ", 4) });
+        Assert.Equal("가짜 첫 메시지", board.Slots[0].DisplayTitle);
+    }
+
+    [Fact]
+    public void First_user_message_appended_later_supplies_the_title_only_once()
+    {
+        var board = BoardWithSlots(1);
+        board.ApplyCodex(new[] { ReadFromStart("rollout-a.jsonl", SessionMeta("thread-a", 1), TaskStarted(2)) }, NoIndex);
+
+        board.ApplyCodex(new[] { ReadAppended("rollout-a.jsonl", UserMessage(3, "가짜 첫 메시지")) }, NoIndex);
+        Assert.Equal("가짜 첫 메시지", board.Slots[0].DisplayTitle);
+
+        board.ApplyCodex(new[] { ReadAppended("rollout-a.jsonl", UserMessage(4, "가짜 두 번째 메시지")) }, NoIndex);
+        Assert.Equal("가짜 첫 메시지", board.Slots[0].DisplayTitle);
+        Assert.Equal(SessionState.Working, board.Slots[0].State);
+    }
+
+    [Fact]
+    public void Injected_context_and_agent_messages_do_not_supply_the_title()
+    {
+        var board = BoardWithSlots(1);
+
+        board.ApplyCodex(
+            new[]
+            {
+                ReadFromStart("rollout-a.jsonl", SessionMeta("thread-a", 1),
+                    UserMessage(1, "(가짜 저장소 지시문)", provenance: "agents_md"),
+                    UserMessage(1, "(가짜 환경 정보)", provenance: "harness"),
+                    UserMessage(1, "(가짜 스킬 안내)", provenance: "skills"),
+                    AgentMessage(2, "(가짜 에이전트 응답)")),
+            },
+            NoIndex);
+        Assert.False(board.Slots[0].HasTitle);
+
+        board.ApplyCodex(new[] { ReadAppended("rollout-a.jsonl", UserMessage(3, "가짜 첫 메시지")) }, NoIndex);
+
+        Assert.Equal("가짜 첫 메시지", board.Slots[0].DisplayTitle);
+    }
+
+    [Fact]
+    public void Older_user_messages_skip_repository_instructions_and_environment_context()
+    {
+        var board = BoardWithSlots(1);
+
+        board.ApplyCodex(
+            new[]
+            {
+                ReadFromStart("rollout-a.jsonl", SessionMeta("thread-a", 1),
+                    UserMessage(1, "# AGENTS.md instructions for C:\\fake\n(가짜 지시문)", provenance: null),
+                    UserMessage(1, "<environment_context>\n(가짜 환경 정보)\n</environment_context>", provenance: null),
+                    UserMessage(2, "가짜 첫 메시지", provenance: null)),
+            },
+            NoIndex);
+
+        Assert.Equal("가짜 첫 메시지", board.Slots[0].DisplayTitle);
+    }
+
+    [Theory]
+    [InlineData("  가짜 첫 줄\n가짜 다음 줄", "가짜 첫 줄")]
+    [InlineData("\r\n  가짜 첫 줄  \r\n가짜 다음 줄", "가짜 첫 줄")]
+    [InlineData("가짜 첫 줄\r가짜 다음 줄", "가짜 첫 줄")]
+    [InlineData(" \t\r\n", "새 세션")]
+    public void Fallback_title_uses_only_the_first_nonblank_line(string message, string expected)
+    {
+        var board = BoardWithSlots(1);
+
+        board.ApplyCodex(
+            new[] { ReadFromStart("rollout-a.jsonl", SessionMeta("thread-a", 1), UserMessage(2, message)) },
+            NoIndex);
+
+        Assert.Equal(expected, board.Slots[0].DisplayTitle);
+    }
+
+    [Fact]
+    public void Multipart_user_message_uses_the_text_with_user_provenance()
+    {
+        var board = BoardWithSlots(1);
+        const string message = """
+            {"type":"response_item","payload":{"type":"message","role":"user","content":[
+              {"type":"input_text","text":"(가짜 환경 정보)"},
+              {"type":"input_image","image_url":"(가짜 이미지)"},
+              {"type":"input_text","text":"가짜 첫 메시지\n가짜 다음 줄"}
+            ],"internal_chat_message_metadata_passthrough":{"content_item_metadata":[
+              {"provenance":{"type":"harness"}},
+              {"provenance":{"type":"user"}},
+              {"provenance":{"type":"user"}}
+            ]}}}
+            """;
+
+        board.ApplyCodex(
+            new[] { ReadFromStart("rollout-a.jsonl", SessionMeta("thread-a", 1), message) },
+            NoIndex);
+
+        Assert.Equal("가짜 첫 메시지", board.Slots[0].DisplayTitle);
+    }
+
+    [Fact]
+    public void Fallback_title_keeps_at_most_eighty_characters_without_splitting_a_surrogate_pair()
+    {
+        var board = BoardWithSlots(2);
+        string prefix = new string('가', 79);
+
+        board.ApplyCodex(
+            new[]
+            {
+                ReadFromStart("rollout-a.jsonl", SessionMeta("thread-a", 2), UserMessage(2, prefix + "나다라마")),
+                ReadFromStart("rollout-b.jsonl", SessionMeta("thread-b", 1), UserMessage(1, prefix + "😀가짜 끝")),
+            },
+            NoIndex);
+
+        Assert.Equal(new[] { prefix + "나", prefix }, Titles(board));
     }
 
     [Fact]

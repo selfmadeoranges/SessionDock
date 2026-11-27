@@ -46,7 +46,7 @@ internal static class CodexFiles
         string cwd = @"C:\git\SessionDock",
         object? source = null,
         string? threadSource = "user",
-        string originator = "Codex Desktop")
+        string? originator = "Codex Desktop")
     {
         var payload = new Dictionary<string, object?>
         {
@@ -55,10 +55,14 @@ internal static class CodexFiles
             ["timestamp"] = Timestamp(minute),
             ["cwd"] = cwd,
             ["runtime_workspace_roots"] = new[] { cwd },
-            ["originator"] = originator,
             ["cli_version"] = "0.169.0-alpha.11.1",
             ["source"] = source ?? "vscode",
         };
+
+        if (originator != null)
+        {
+            payload["originator"] = originator;
+        }
 
         // 예전 기록에는 thread_source가 없다.
         if (threadSource != null)
@@ -169,6 +173,34 @@ internal static class CodexFiles
             ["role"] = "assistant",
             ["content"] = new[] { new Dictionary<string, object?> { ["type"] = "output_text", ["text"] = text } },
         });
+    }
+
+    /// <summary>
+    /// 사용자 메시지와 입력 출처. 본문은 테스트에서 만든 가짜 값만 쓴다.
+    /// </summary>
+    public static string UserMessage(int minute, string text, string? provenance = "user")
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["type"] = "message",
+            ["role"] = "user",
+            ["content"] = new[] { new Dictionary<string, object?> { ["type"] = "input_text", ["text"] = text } },
+        };
+        if (provenance != null)
+        {
+            payload["internal_chat_message_metadata_passthrough"] = new Dictionary<string, object?>
+            {
+                ["content_item_metadata"] = new[]
+                {
+                    new Dictionary<string, object?>
+                    {
+                        ["provenance"] = new Dictionary<string, object?> { ["type"] = provenance },
+                    },
+                },
+            };
+        }
+
+        return Line(minute, "response_item", payload);
     }
 
     public static string IndexLine(string threadId, string threadName, int minute)

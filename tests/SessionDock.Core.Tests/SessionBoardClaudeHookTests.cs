@@ -325,7 +325,7 @@ public class SessionBoardClaudeHookTests
             metadata: new[] { Metadata("local_new", "새 작업", lastActivityMinute: 50) });
 
         // 완료 세션이 더 오래됐어도 밀려나는 건 대기 세션이다.
-        Assert.Equal(new[] { "새 작업", "완료될 세션" }, Titles(board));
+        Assert.Equal(new[] { "완료될 세션", "새 작업" }, Titles(board));
     }
 
     [Fact]

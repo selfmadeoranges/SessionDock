@@ -18,8 +18,10 @@ public sealed class SessionBoard
     // hook 이벤트는 CLI 세션 id로 온다. 데스크톱 앱 세션은 local_ id로 묶으므로 둘을 잇는다.
     private readonly Dictionary<string, string> _keyByCliSessionId = new();
 
-    // 칸 번호 - 1 위치에 그 칸을 차지한 세션의 키가 있다. null이면 빈 칸이다.
-    private readonly List<string?> _slots = new();
+    // 칸을 차지한 세션의 키. 칸에 보이는 순서는 이 목록의 순서가 아니라 세션이 시작한 순서다(PlacedInStartOrder).
+    private readonly List<string> _placed = new();
+
+    private int _slotCount;
 
     // 첫 기록을 받은 뒤부터 새로 보이는 세션을 "새 세션"으로 본다.
     private bool _hasReceivedRecords;
@@ -40,17 +42,17 @@ public sealed class SessionBoard
     {
         get
         {
-            var views = new List<SlotView>(_slots.Count);
-            for (int i = 0; i < _slots.Count; i++)
+            List<TrackedSession> ordered = PlacedInStartOrder();
+            var views = new List<SlotView>(_slotCount);
+            for (int i = 0; i < _slotCount; i++)
             {
-                string? key = _slots[i];
-                if (key == null)
+                if (i >= ordered.Count)
                 {
                     views.Add(SlotView.Empty(i + 1));
                     continue;
                 }
 
-                TrackedSession session = _sessions[key];
+                TrackedSession session = ordered[i];
                 views.Add(new SlotView(i + 1, session.Agent, session.Title, session.State, session.ProjectName));
             }
 
@@ -59,18 +61,16 @@ public sealed class SessionBoard
     }
 
     /// <summary>
-    /// 세션 키가 놓인 키 수가 바뀌었을 때 부른다. 늘어난 칸은 최근 세션으로 채우고, 줄어든 칸의 세션은 칸을 잃는다.
+    /// 세션 키가 놓인 키 수가 바뀌었을 때 부른다. 늘어난 칸은 최근 세션으로 채우고,
+    /// 칸이 줄면 마지막 활동이 가장 오래된 세션부터 칸을 잃는다.
     /// </summary>
     public void SetSlotCount(int count)
     {
-        while (_slots.Count < count)
+        _slotCount = count;
+        while (_placed.Count > _slotCount)
         {
-            _slots.Add(null);
-        }
-
-        if (_slots.Count > count)
-        {
-            _slots.RemoveRange(count, _slots.Count - count);
+            string leaving = LeastRecentPlaced(idleOnly: false)!;
+            _placed.Remove(leaving);
         }
 
         Arrange();
@@ -119,19 +119,14 @@ public sealed class SessionBoard
     /// <returns>열어야 할 세션 링크. 빈 칸이거나 앱에서 열 수 없는 세션(터미널, VS Code)이면 null이고, 확인만 한다.</returns>
     public string? Press(int slotNumber)
     {
+        List<TrackedSession> ordered = PlacedInStartOrder();
         int index = slotNumber - 1;
-        if (index < 0 || index >= _slots.Count)
+        if (index < 0 || index >= ordered.Count)
         {
             return null;
         }
 
-        string? key = _slots[index];
-        if (key == null)
-        {
-            return null;
-        }
-
-        TrackedSession session = _sessions[key];
+        TrackedSession session = ordered[index];
         if (session.State == SessionState.Done)
         {
             ChangeState(session, SessionState.Idle);
@@ -146,8 +141,30 @@ public sealed class SessionBoard
     /// </summary>
     /// <param name="rollouts">rollout 파일마다 지난번 이후 새로 읽은 줄.</param>
     /// <param name="indexLines">제목 색인(session_index.jsonl)에서 지난번 이후 새로 읽은 줄.</param>
-    public void ApplyCodex(IReadOnlyList<CodexRolloutLines> rollouts, IReadOnlyList<string> indexLines)
+    /// <param name="removedFiles">지난번 이후 사라진 rollout 파일 경로.</param>
+    public void ApplyCodex(
+        IReadOnlyList<CodexRolloutLines> rollouts,
+        IReadOnlyList<string> indexLines,
+        IReadOnlyList<string>? removedFiles = null)
     {
+        // 스레드를 보관하면 rollout 파일이 archived_sessions 폴더로 옮겨지고, 삭제하면 사라진다. 어느 쪽이든 칸에서 바로 뺀다.
+        // 7일 넘게 쓰지 않아 압축된 스레드도 평문 파일이 사라져서 같이 빠진다. 앱에서 다시 열거나 보관을 풀면
+        // 파일이 돌아오고, 수집기가 처음부터 다시 읽어서 세션으로 다시 올라온다.
+        if (removedFiles != null)
+        {
+            foreach (string file in removedFiles)
+            {
+                if (_codexThreadByFile.TryGetValue(file, out string? removedThreadId))
+                {
+                    _codexThreadByFile.Remove(file);
+                    if (removedThreadId != null)
+                    {
+                        Forget(removedThreadId);
+                    }
+                }
+            }
+        }
+
         foreach (string line in indexLines)
         {
             CodexIndexRecord? index = CodexIndexRecord.Parse(line);
@@ -290,6 +307,7 @@ public sealed class SessionBoard
             }
 
             session.ProjectName = ProjectFolder.NameOf(meta.Cwd);
+            session.StartedAt = meta.Time;
             session.LastActivity = Math.Max(session.LastActivity, meta.Time);
             return meta.ThreadId;
         }
@@ -321,6 +339,7 @@ public sealed class SessionBoard
             session.ProjectName = ProjectFolder.NameOf(metadata.OriginCwd ?? metadata.Cwd);
             session.HasMetadata = true;
             session.IsArchived = metadata.IsArchived;
+            session.StartedAt = metadata.CreatedAt;
             session.OpenLink = ClaudeMetadataRecord.AppLinkFor(metadata.SessionId);
             session.LastActivity = Math.Max(session.LastActivity, metadata.LastActivityAt);
             session.LastRecordAt = Math.Max(session.LastRecordAt, metadata.LastActivityAt);
@@ -355,9 +374,11 @@ public sealed class SessionBoard
             {
                 session.OpenLink = ClaudeMetadataRecord.AppLinkFor(process.HostSessionId);
             }
+            // 데스크톱 앱 세션의 프로세스는 앱을 다시 켜면 새로 뜨므로, 시작 시각은 메타데이터가 없는 터미널 세션에만 쓴다.
             if (!session.HasMetadata)
             {
                 session.ProjectName = ProjectFolder.NameOf(process.Cwd);
+                session.StartedAt = process.StartedAt;
             }
 
             session.LastActivity = Math.Max(session.LastActivity, process.UpdatedAt);
@@ -579,57 +600,78 @@ public sealed class SessionBoard
             _keyByCliSessionId.Remove(cliId);
         }
 
-        int slot = _slots.IndexOf(key);
-        if (slot >= 0)
-        {
-            _slots[slot] = null;
-        }
+        _placed.Remove(key);
     }
 
     private bool IsPlaced(string key)
     {
-        return _slots.Contains(key);
+        return _placed.Contains(key);
     }
 
     /// <summary>
     /// 칸 배정 규칙:
-    /// 1. 칸을 원하는 세션(처음 기록을 받은 뒤 새로 생겼거나, 칸 밖에서 대기가 아닌 상태가 된 세션)은 빈 칸에 들어간다.
+    /// 1. 보관한 세션은 상태와 상관없이 바로 칸에서 뺀다.
+    /// 2. 칸을 원하는 세션(처음 기록을 받은 뒤 새로 생겼거나, 칸 밖에서 대기가 아닌 상태가 된 세션)은 빈 칸에 들어간다.
     ///    빈 칸이 없으면 마지막 활동이 가장 오래된 대기 세션을 밀어낸다. 밀어낼 대기 세션도 없으면 기다린다.
-    /// 2. 그래도 남은 빈 칸은 보관하지 않은 세션으로 최근 활동 순으로 채운다.
-    /// 한번 칸을 얻은 세션은 밀려나거나 삭제되기 전까지 자리를 옮기지 않는다.
+    /// 3. 그래도 남은 빈 칸은 보관하지 않은 세션으로 최근 활동 순으로 채운다.
+    /// 칸에 보이는 순서는 세션이 시작한 순서라서, 키는 세션이 들어오거나 빠질 때만 움직인다.
     /// </summary>
     private void Arrange()
     {
+        for (int i = _placed.Count - 1; i >= 0; i--)
+        {
+            if (_sessions[_placed[i]].IsArchived)
+            {
+                _placed.RemoveAt(i);
+            }
+        }
+
         foreach (TrackedSession session in UnplacedByRecentActivity(wantingOnly: true))
         {
-            int slot = _slots.IndexOf(null);
-            if (slot < 0)
+            if (_placed.Count >= _slotCount)
             {
-                slot = LeastRecentIdleSlot();
+                string? evicted = LeastRecentPlaced(idleOnly: true);
+                if (evicted == null)
+                {
+                    break;
+                }
+
+                _placed.Remove(evicted);
             }
 
-            if (slot < 0)
+            _placed.Add(session.Key);
+            session.WantsSlot = false;
+        }
+
+        foreach (TrackedSession session in UnplacedByRecentActivity(wantingOnly: false))
+        {
+            if (_placed.Count >= _slotCount)
             {
                 break;
             }
 
-            _slots[slot] = session.Key;
+            _placed.Add(session.Key);
             session.WantsSlot = false;
         }
+    }
 
-        List<TrackedSession> candidates = UnplacedByRecentActivity(wantingOnly: false);
-        int next = 0;
-        for (int i = 0; i < _slots.Count && next < candidates.Count; i++)
+    /// <summary>
+    /// 칸을 차지한 세션을 시작한 순서로 돌려준다. 시작 시각이 같으면 키 순서로 정해서 순서가 흔들리지 않게 한다.
+    /// </summary>
+    private List<TrackedSession> PlacedInStartOrder()
+    {
+        var result = new List<TrackedSession>(_placed.Count);
+        foreach (string key in _placed)
         {
-            if (_slots[i] != null)
-            {
-                continue;
-            }
-
-            _slots[i] = candidates[next].Key;
-            candidates[next].WantsSlot = false;
-            next++;
+            result.Add(_sessions[key]);
         }
+
+        result.Sort((a, b) =>
+        {
+            int byStart = a.StartedAt.CompareTo(b.StartedAt);
+            return byStart != 0 ? byStart : string.CompareOrdinal(a.Key, b.Key);
+        });
+        return result;
     }
 
     private List<TrackedSession> UnplacedByRecentActivity(bool wantingOnly)
@@ -647,7 +689,7 @@ public sealed class SessionBoard
                 continue;
             }
 
-            if (!wantingOnly && session.IsArchived)
+            if (session.IsArchived)
             {
                 continue;
             }
@@ -659,23 +701,25 @@ public sealed class SessionBoard
         return result;
     }
 
-    private int LeastRecentIdleSlot()
+    /// <summary>
+    /// 칸을 차지한 세션 가운데 마지막 활동이 가장 오래된 세션의 키. <paramref name="idleOnly"/>가 참이면 대기 세션만 본다.
+    /// </summary>
+    private string? LeastRecentPlaced(bool idleOnly)
     {
-        int found = -1;
+        string? found = null;
         long oldest = long.MaxValue;
-        for (int i = 0; i < _slots.Count; i++)
+        foreach (string key in _placed)
         {
-            string? key = _slots[i];
-            if (key == null)
+            TrackedSession session = _sessions[key];
+            if (idleOnly && session.State != SessionState.Idle)
             {
                 continue;
             }
 
-            TrackedSession session = _sessions[key];
-            if (session.State == SessionState.Idle && session.LastActivity < oldest)
+            if (session.LastActivity < oldest)
             {
                 oldest = session.LastActivity;
-                found = i;
+                found = key;
             }
         }
 
@@ -708,6 +752,11 @@ public sealed class SessionBoard
         public bool HasMetadata { get; set; }
 
         public bool IsArchived { get; set; }
+
+        /// <summary>
+        /// 세션이 시작된 시각(밀리초). 칸에 보이는 순서에 쓴다. 모르면 0이라 맨 앞에 온다.
+        /// </summary>
+        public long StartedAt { get; set; }
 
         public SessionState State { get; set; } = SessionState.Idle;
 

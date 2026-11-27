@@ -13,6 +13,7 @@ internal sealed record ClaudeProcessRecord(
     string Status,
     string Cwd,
     string? Name,
+    long StartedAt,
     long UpdatedAt,
     long StatusUpdatedAt)
 {
@@ -50,6 +51,7 @@ internal sealed record ClaudeProcessRecord(
             JsonFields.String(root, "status") ?? "",
             JsonFields.String(root, "cwd") ?? "",
             JsonFields.String(root, "name"),
+            JsonFields.Int64(root, "startedAt"),
             JsonFields.Int64(root, "updatedAt"),
             JsonFields.Int64(root, "statusUpdatedAt"));
     }
@@ -95,6 +97,7 @@ internal sealed record ClaudeMetadataRecord(
     string? OriginCwd,
     string? Cwd,
     bool IsArchived,
+    long CreatedAt,
     long LastActivityAt,
     long LastFocusedAt)
 {
@@ -128,6 +131,7 @@ internal sealed record ClaudeMetadataRecord(
             JsonFields.String(root, "originCwd"),
             JsonFields.String(root, "cwd"),
             JsonFields.Bool(root, "isArchived"),
+            JsonFields.Int64(root, "createdAt"),
             JsonFields.Int64(root, "lastActivityAt"),
             JsonFields.Int64(root, "lastFocusedAt"));
     }

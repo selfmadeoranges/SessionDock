@@ -26,7 +26,39 @@ public class SessionBoardClaudeTests
             Metadata("local_middle", "중간 세션", lastActivityMinute: 10),
         });
 
-        Assert.Equal(new[] { "가장 최근 세션", "중간 세션" }, Titles(board));
+        // 칸에 들어갈 세션은 최근 활동 순으로 고르고, 보여주는 순서는 시작한 순서다.
+        Assert.Equal(new[] { "중간 세션", "가장 최근 세션" }, Titles(board));
+    }
+
+    [Fact]
+    public void Slots_show_sessions_in_the_order_they_started()
+    {
+        var board = BoardWithSlots(3);
+
+        Apply(board, metadata: new[]
+        {
+            Metadata("local_a", "먼저 시작", lastActivityMinute: 10, createdMinute: 1),
+            Metadata("local_b", "나중 시작", lastActivityMinute: 30, createdMinute: 20),
+            Metadata("local_c", "중간 시작", lastActivityMinute: 5, createdMinute: 3),
+        });
+
+        Assert.Equal(new[] { "먼저 시작", "중간 시작", "나중 시작" }, Titles(board));
+    }
+
+    [Fact]
+    public void Terminal_session_is_ordered_by_its_process_start()
+    {
+        var board = BoardWithSlots(3);
+
+        Apply(board,
+            processes: new[] { Process("cli-term", hostSessionId: null, name: "터미널", startedMinute: 5) },
+            metadata: new[]
+            {
+                Metadata("local_early", "앱 먼저", lastActivityMinute: 10, createdMinute: 2),
+                Metadata("local_late", "앱 나중", lastActivityMinute: 10, createdMinute: 8),
+            });
+
+        Assert.Equal(new[] { "앱 먼저", "터미널", "앱 나중" }, Titles(board));
     }
 
     [Fact]
@@ -61,7 +93,7 @@ public class SessionBoardClaudeTests
                 Metadata("local_stopped", "꺼진 세션", lastActivityMinute: 10),
             });
 
-        Assert.Equal(new[] { SessionState.Working, SessionState.Idle, SessionState.Idle }, States(board));
+        Assert.Equal(new[] { SessionState.Idle, SessionState.Idle, SessionState.Working }, States(board));
     }
 
     [Fact]
@@ -132,11 +164,11 @@ public class SessionBoardClaudeTests
             Metadata("local_side", "하위 세션", lastActivityMinute: 20, spawnedFromSessionId: "local_parent"),
         });
 
-        Assert.Equal(new[] { "하위 세션", "부모 세션" }, Titles(board));
+        Assert.Equal(new[] { "부모 세션", "하위 세션" }, Titles(board));
     }
 
     [Fact]
-    public void New_session_takes_the_first_empty_slot_and_others_keep_theirs()
+    public void New_session_is_added_after_the_sessions_that_started_earlier()
     {
         var board = BoardWithSlots(3);
         Apply(board, metadata: new[] { Metadata("local_a", "A", lastActivityMinute: 10) });
@@ -160,7 +192,7 @@ public class SessionBoardClaudeTests
                 Metadata("local_recent", "최근 대기", lastActivityMinute: 20),
                 Metadata("local_oldest", "오래된 대기", lastActivityMinute: 1),
             });
-        Assert.Equal(new[] { "최근 대기", "작업중 세션", "오래된 대기" }, Titles(board));
+        Assert.Equal(new[] { "오래된 대기", "작업중 세션", "최근 대기" }, Titles(board));
 
         Apply(board,
             processes: new[]
@@ -170,7 +202,7 @@ public class SessionBoardClaudeTests
             },
             metadata: new[] { Metadata("local_new", "새로 띄운 세션", lastActivityMinute: 50) });
 
-        Assert.Equal(new[] { "최근 대기", "작업중 세션", "새로 띄운 세션" }, Titles(board));
+        Assert.Equal(new[] { "작업중 세션", "최근 대기", "새로 띄운 세션" }, Titles(board));
     }
 
     [Fact]
@@ -220,7 +252,48 @@ public class SessionBoardClaudeTests
     }
 
     [Fact]
-    public void Added_slots_are_filled_and_sessions_in_removed_slots_leave()
+    public void Sessions_after_a_deleted_one_move_forward()
+    {
+        var board = BoardWithSlots(3);
+        Apply(board, metadata: new[]
+        {
+            Metadata("local_a", "A", lastActivityMinute: 10, createdMinute: 1),
+            Metadata("local_b", "B", lastActivityMinute: 10, createdMinute: 2),
+            Metadata("local_c", "C", lastActivityMinute: 10, createdMinute: 3),
+        });
+
+        Apply(board, removed: new[] { "local_b" });
+
+        Assert.Equal(new[] { "A", "C", null }, Titles(board));
+    }
+
+    [Fact]
+    public void Archived_session_leaves_its_slot_right_away_even_when_done()
+    {
+        var board = BoardWithSlots(2);
+        Apply(board,
+            processes: new[] { Process("cli-a", "local_a", status: "busy") },
+            metadata: new[]
+            {
+                Metadata("local_a", "보관할 세션", lastActivityMinute: 30, createdMinute: 1),
+                Metadata("local_b", "남는 세션", lastActivityMinute: 20, createdMinute: 2),
+                Metadata("local_c", "칸 밖 세션", lastActivityMinute: 10, createdMinute: 3),
+            });
+        Apply(board,
+            processes: new[] { Process("cli-a", "local_a") },
+            hooks: new[] { Hook("cli-a", "Stop", timeSecond: 1) });
+        Assert.Equal(new[] { SessionState.Done, SessionState.Idle }, States(board));
+
+        Apply(board,
+            processes: new[] { Process("cli-a", "local_a") },
+            metadata: new[] { Metadata("local_a", "보관할 세션", lastActivityMinute: 30, createdMinute: 1, isArchived: true) });
+
+        // 밀려날 때까지 기다리지 않고 바로 빠지며, 빈 칸은 보관하지 않은 다음 최근 세션이 채운다.
+        Assert.Equal(new[] { "남는 세션", "칸 밖 세션" }, Titles(board));
+    }
+
+    [Fact]
+    public void Added_slots_are_filled_and_the_least_recent_sessions_leave_when_slots_shrink()
     {
         var board = BoardWithSlots(1);
         Apply(board, metadata: new[]
@@ -231,10 +304,10 @@ public class SessionBoardClaudeTests
         });
 
         board.SetSlotCount(3);
-        Assert.Equal(new[] { "A", "B", "C" }, Titles(board));
+        Assert.Equal(new[] { "C", "B", "A" }, Titles(board));
 
         board.SetSlotCount(2);
-        Assert.Equal(new[] { "A", "B" }, Titles(board));
+        Assert.Equal(new[] { "B", "A" }, Titles(board));
     }
 
     [Fact]

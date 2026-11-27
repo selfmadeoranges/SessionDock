@@ -25,7 +25,8 @@ internal static class ClaudeFiles
         string cwd = @"C:\git\SessionDock",
         string? name = null,
         int updatedMinute = 0,
-        int? statusSecond = null)
+        int? statusSecond = null,
+        int startedMinute = 0)
     {
         long statusUpdatedAt = statusSecond.HasValue ? BaseTime + statusSecond.Value * 1000L : Minutes(updatedMinute);
         var file = new Dictionary<string, object?>
@@ -33,7 +34,7 @@ internal static class ClaudeFiles
             ["pid"] = 1234,
             ["sessionId"] = cliSessionId,
             ["cwd"] = cwd,
-            ["startedAt"] = BaseTime,
+            ["startedAt"] = Minutes(startedMinute),
             ["procStart"] = "134401242177706716",
             ["version"] = "2.1.330",
             ["peerProtocol"] = 1,
@@ -72,7 +73,8 @@ internal static class ClaudeFiles
         string? cwd = null,
         bool isArchived = false,
         string? spawnedFromSessionId = null,
-        int? lastFocusedSecond = null)
+        int? lastFocusedSecond = null,
+        int? createdMinute = null)
     {
         long lastFocusedAt = lastFocusedSecond.HasValue ? BaseTime + lastFocusedSecond.Value * 1000L : Minutes(lastActivityMinute);
         var file = new Dictionary<string, object?>
@@ -84,7 +86,7 @@ internal static class ClaudeFiles
             ["title"] = title,
             ["titleSource"] = "auto",
             ["isArchived"] = isArchived,
-            ["createdAt"] = Minutes(lastActivityMinute - 1),
+            ["createdAt"] = Minutes(createdMinute ?? lastActivityMinute - 1),
             ["lastActivityAt"] = Minutes(lastActivityMinute),
             ["lastFocusedAt"] = lastFocusedAt,
             ["completedTurns"] = 3,

@@ -270,7 +270,7 @@ public class SessionBoardCodexTests
             },
             NoIndex);
 
-        Assert.Equal(new[] { prefix + "나", prefix }, Titles(board));
+        Assert.Equal(new[] { prefix, prefix + "나" }, Titles(board));
     }
 
     [Fact]
@@ -316,7 +316,7 @@ public class SessionBoardCodexTests
             new[]
             {
                 ReadFromStart("rollout-running.jsonl", SessionMeta("thread-running", 1), TaskStarted(2), TaskComplete(3), TaskStarted(20, turnId: "turn-2")),
-                ReadFromStart("rollout-finished.jsonl", SessionMeta("thread-finished", 1), TaskStarted(2), TaskComplete(10)),
+                ReadFromStart("rollout-finished.jsonl", SessionMeta("thread-finished", 2), TaskStarted(2), TaskComplete(10)),
             },
             new[] { IndexLine("thread-running", "도는 스레드", 2), IndexLine("thread-finished", "끝난 스레드", 2) });
 
@@ -391,7 +391,7 @@ public class SessionBoardCodexTests
                 IndexLine("thread-handoff", "ChatGPT에서 넘김", 1),
             });
 
-        Assert.Equal(new[] { "터미널", "VS Code", "예전 앱", "ChatGPT에서 넘김" }, Titles(board));
+        Assert.Equal(new[] { "ChatGPT에서 넘김", "예전 앱", "VS Code", "터미널" }, Titles(board));
     }
 
     [Fact]
@@ -402,10 +402,10 @@ public class SessionBoardCodexTests
             new[]
             {
                 ReadFromStart("rollout-done.jsonl", SessionMeta("thread-done", 1), TaskStarted(2)),
-                ReadFromStart("rollout-idle.jsonl", SessionMeta("thread-idle", 1), TaskStarted(10), TaskComplete(11)),
+                ReadFromStart("rollout-idle.jsonl", SessionMeta("thread-idle", 2), TaskStarted(10), TaskComplete(11)),
             },
-            new[] { IndexLine("thread-done", "완료 스레드", 1), IndexLine("thread-idle", "대기 스레드", 1) });
-        Assert.Equal(new[] { "대기 스레드", "완료 스레드" }, Titles(board));
+            new[] { IndexLine("thread-done", "완료 스레드", 1), IndexLine("thread-idle", "대기 스레드", 2) });
+        Assert.Equal(new[] { "완료 스레드", "대기 스레드" }, Titles(board));
 
         // 완료 스레드는 대기 스레드보다 활동이 오래됐지만 밀려나지 않는다.
         board.ApplyCodex(new[] { ReadAppended("rollout-done.jsonl", TaskComplete(3)) }, NoIndex);
@@ -413,8 +413,8 @@ public class SessionBoardCodexTests
             new[] { ReadFromStart("rollout-new.jsonl", SessionMeta("thread-new", 20), TaskStarted(20)) },
             new[] { IndexLine("thread-new", "새 스레드", 20) });
 
-        Assert.Equal(new[] { "새 스레드", "완료 스레드" }, Titles(board));
-        Assert.Equal(new[] { SessionState.Working, SessionState.Done }, States(board));
+        Assert.Equal(new[] { "완료 스레드", "새 스레드" }, Titles(board));
+        Assert.Equal(new[] { SessionState.Done, SessionState.Working }, States(board));
     }
 
     [Fact]
@@ -472,9 +472,45 @@ public class SessionBoardCodexTests
 
         board.SetSlotCount(3);
 
-        Assert.Equal(new[] { "Claude 최근", "Codex 중간", "Claude 오래됨" }, Titles(board));
+        // 에이전트별로 나누지 않고 시작한 순서로 섞어서 놓는다.
+        Assert.Equal(new[] { "Claude 오래됨", "Codex 중간", "Claude 최근" }, Titles(board));
         Assert.Equal(
             new[] { AgentKind.Claude, AgentKind.Codex, AgentKind.Claude },
             board.Slots.Select(slot => slot.Agent));
+    }
+
+    [Fact]
+    public void Archived_or_deleted_thread_leaves_its_slot_and_later_threads_move_forward()
+    {
+        var board = BoardWithSlots(2);
+        board.ApplyCodex(
+            new[]
+            {
+                ReadFromStart("rollout-a.jsonl", SessionMeta("thread-a", 1), TaskStarted(2), TaskComplete(3)),
+                ReadFromStart("rollout-b.jsonl", SessionMeta("thread-b", 2)),
+            },
+            new[] { IndexLine("thread-a", "보관할 스레드", 1), IndexLine("thread-b", "남는 스레드", 2) });
+        Assert.Equal(new[] { "보관할 스레드", "남는 스레드" }, Titles(board));
+
+        // 보관하면 rollout 파일이 archived_sessions 폴더로 옮겨지고, 삭제하면 사라진다. 수집기는 둘 다 사라진 파일로 알린다.
+        board.ApplyCodex(Array.Empty<CodexRolloutLines>(), NoIndex, removedFiles: new[] { "rollout-a.jsonl" });
+
+        Assert.Equal(new[] { "남는 스레드", null }, Titles(board));
+    }
+
+    [Fact]
+    public void Archived_thread_comes_back_when_its_rollout_file_reappears()
+    {
+        var board = BoardWithSlots(1);
+        board.ApplyCodex(
+            new[] { ReadFromStart("rollout-a.jsonl", SessionMeta("thread-a", 1)) },
+            new[] { IndexLine("thread-a", "스레드", 1) });
+        board.ApplyCodex(Array.Empty<CodexRolloutLines>(), NoIndex, removedFiles: new[] { "rollout-a.jsonl" });
+        Assert.Equal(new string?[] { null }, Titles(board));
+
+        // 보관을 풀면 파일이 sessions 폴더로 돌아오고, 수집기는 처음부터 다시 읽는다.
+        board.ApplyCodex(new[] { ReadFromStart("rollout-a.jsonl", SessionMeta("thread-a", 1)) }, NoIndex);
+
+        Assert.Equal(new[] { "스레드" }, Titles(board));
     }
 }

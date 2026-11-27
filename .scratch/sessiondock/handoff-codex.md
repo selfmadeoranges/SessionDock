@@ -69,6 +69,14 @@ Claude가 공통 부분 `SessionBoard.CheckStalledTurns(now)`를 만들었다. �
 - 테스트: `tests/SessionDock.Core.Tests/SessionBoardStalledTests.cs`의 `Codex_working_session_is_not_timed_out_until_codex_records_every_line`는 이 일이 끝나면 바뀌어야 한다. Codex 테스트 파일로 옮겨서 "30분 동안 rollout 줄이 없으면 대기", "서브에이전트 rollout 줄이 생기면 유지"로 바꾼다.
 - C3는 C1, C2와 상관없이 시작할 수 있다. 공통 부분은 이 작업이 master에 커밋된 뒤에 보인다.
 
+### 참고: 칸 순서와 보관 처리 (2026-11-27, Claude가 고침)
+
+사용자 승인을 받아 Claude가 Codex 담당 파일도 함께 고쳤다. C3는 이 변경이 들어간 master 위에서 시작한다.
+
+- 칸 순서: 칸을 얻은 세션은 시작한 순서(`TrackedSession.StartedAt`)대로 보인다. Codex 스레드의 시작 시각은 `AddCodexThread`가 `session_meta` 시각으로 채운다.
+- 보관·삭제: `CodexCollector`가 사라진 rollout 파일 경로를 `CodexChanges.RemovedFiles`로 넘기고, `SessionBoard.ApplyCodex`의 세 번째 매개변수 `removedFiles`로 받아 그 스레드를 잊는다(칸에서 바로 빠짐). 파일이 다시 나타나면 처음부터 읽혀서 다시 올라온다.
+- 테스트: `SessionBoardCodexTests.cs`에 보관·삭제 테스트 2개를 더했다. 시작 순서에 맞춰 몇몇 테스트의 기대값과 `session_meta` 시각을 고쳤다.
+
 ## 파일 담당
 
 같은 파일을 동시에 고치지 않도록 나눈다.

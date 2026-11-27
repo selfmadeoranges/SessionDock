@@ -6,8 +6,9 @@ namespace SessionDock.Plugin;
 
 /// <summary>
 /// 핵심 로직에 넘길 Codex 쪽 기록. 사용자 메시지는 제목에 필요한 부분만 남긴다.
+/// RemovedFiles는 지난번 이후 사라진(보관, 삭제, 압축) rollout 파일 경로다.
 /// </summary>
-internal sealed record CodexChanges(List<CodexRolloutLines> Rollouts, List<string> IndexLines);
+internal sealed record CodexChanges(List<CodexRolloutLines> Rollouts, List<string> IndexLines, List<string> RemovedFiles);
 
 /// <summary>
 /// Codex 쪽 파일을 이어 읽어 핵심 로직에 넘길 원본을 모은다. 파일 내용의 뜻은 핵심 로직이 해석한다.
@@ -35,8 +36,8 @@ internal sealed class CodexCollector
 
     public CodexChanges Collect()
     {
-        var changes = new CodexChanges(new List<CodexRolloutLines>(), new List<string>());
-        ReadRollouts(changes.Rollouts);
+        var changes = new CodexChanges(new List<CodexRolloutLines>(), new List<string>(), new List<string>());
+        ReadRollouts(changes.Rollouts, changes.RemovedFiles);
 
         if (File.Exists(_indexPath))
         {
@@ -46,7 +47,7 @@ internal sealed class CodexCollector
         return changes;
     }
 
-    private void ReadRollouts(List<CodexRolloutLines> rollouts)
+    private void ReadRollouts(List<CodexRolloutLines> rollouts, List<string> removedFiles)
     {
         if (!Directory.Exists(_sessionsFolder))
         {
@@ -71,13 +72,14 @@ internal sealed class CodexCollector
             }
         }
 
-        // 압축되거나 보관돼서 사라진 rollout 파일은 읽은 위치를 잊는다. 다시 풀리면 처음부터 읽는다.
+        // 압축되거나 보관·삭제돼서 사라진 rollout 파일은 읽은 위치를 잊고 핵심 로직에 알린다. 다시 나타나면 처음부터 읽는다.
         foreach (string path in _offsets.Keys.ToList())
         {
             if (path != _indexPath && !seen.Contains(path))
             {
                 _offsets.Remove(path);
                 _filesWithUserTitle.Remove(path);
+                removedFiles.Add(path);
             }
         }
     }

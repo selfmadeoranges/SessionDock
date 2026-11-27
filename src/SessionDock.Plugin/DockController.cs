@@ -185,7 +185,7 @@ internal sealed class DockController
             _board.ApplyClaude(batch);
             if (codex != null)
             {
-                _board.ApplyCodex(codex.Rollouts, codex.IndexLines);
+                _board.ApplyCodex(codex.Rollouts, codex.IndexLines, codex.RemovedFiles);
             }
 
             _board.CheckStalledTurns(batch.Now);

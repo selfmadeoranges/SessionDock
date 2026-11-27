@@ -6,6 +6,8 @@ Claude Code 세션 상태는 두 신호가 나눠 맡는다. 세션 프로세스
 
 Codex에는 턴 상태와 읽음 표시를 담은 SQLite(`state_5.sqlite`, `thread_history_1.sqlite`)도 있다. 하지만 문서가 없고, 파일 이름에 스키마 버전이 붙어 있어서 앱이 업데이트되면 형식이 바뀔 수 있다. 그래서 쓰지 않는다.
 
+2026-11-27 사용자 승인으로 표시 제목 캐시만 예외를 둔다. 제목 색인에 앱 사이드바의 현재 이름이 없을 수 있어서, `~/.codex/sqlite/codex.db`의 `local_thread_catalog`에서 로컬 세션의 `thread_id`와 `display_title` 두 필드만 읽기 전용으로 조회한다. 1초마다 바뀐 제목을 반영하며 대화·턴 테이블은 조회하지 않고, 읽은 값은 메모리에서만 쓴다. 캐시가 없거나 형식이 달라지면 기존 제목 색인과 첫 사용자 메시지 제목을 계속 쓴다. 세션 상태의 출처는 바뀌지 않는다.
+
 ## Consequences
 
 - `~/.claude/settings.json`에 SessionDock용 hook을 추가해야 한다.
@@ -13,4 +15,4 @@ Codex에는 턴 상태와 읽음 표시를 담은 SQLite(`state_5.sqlite`, `thre
 - `sessions/<pid>.json`은 문서가 없는 내부 파일이다. `waiting` 값은 처음 조사에서 보이지 않았고, 입력 필요가 3초 뒤 대기로 바뀌는 버그를 겪은 뒤에야 찾았다. 앞으로도 값이 더 생기거나 바뀔 수 있어서, 모르는 값은 `idle`처럼 다룬다. 형식이 크게 바뀌면 hook만으로 동작한다. 이때는 프롬프트 없이 시작된 턴과 중단을 놓치고, 입력 필요는 응답이 끝날 때까지 남는다.
 - 도구가 끝날 때마다 뜨는 hook(`PostToolUse`, `PostToolUseFailure`)은 걸지 않는다. 처음에는 입력 필요에서 작업중으로 돌아오는 신호로 걸었지만, 도구를 쓸 때마다 기록기가 떠서 비용이 컸다. 게다가 승인하는 순간은 `status`가 2.5초 더 빨리 알려준다. 승인이 너무 빨라 `waiting`을 못 본 경우는 `statusUpdatedAt`으로 가린다.
 - Codex에서는 승인 대기를 알리는 이벤트를 찾지 못했다. 그래서 Codex 세션은 입력 필요를 표시하지 않고, 승인을 기다리는 동안에도 작업중으로 보인다.
-- 세션 제목은 내부 파일(Claude `local_*.json`, Codex `session_index.jsonl`)에서 가져온다. 이 형식이 바뀌면 제목만 깨지고 세션 상태는 영향을 받지 않는다.
+- 세션 제목은 내부 파일(Claude `local_*.json`, Codex `session_index.jsonl`과 표시 제목 캐시)에서 가져온다. 이 형식이 바뀌면 제목만 깨지고 세션 상태는 영향을 받지 않는다.

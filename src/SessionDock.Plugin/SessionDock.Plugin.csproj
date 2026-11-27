@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\SessionDock.Core\SessionDock.Core.csproj" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.34" />
   </ItemGroup>
 
   <PropertyGroup>

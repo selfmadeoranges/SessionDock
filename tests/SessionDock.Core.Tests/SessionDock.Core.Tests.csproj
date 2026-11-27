@@ -21,6 +21,9 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\SessionDock.Core\SessionDock.Core.csproj" />
+    <!-- 실제 수집 경로를 거쳐 SessionBoard의 칸 모습을 검증한다. -->
+    <Compile Include="..\..\src\SessionDock.Plugin\CodexCollector.cs" Link="CodexCollector.cs" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.34" />
   </ItemGroup>
 
 </Project>

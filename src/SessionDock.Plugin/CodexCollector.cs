@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using SessionDock.Core;
 
 namespace SessionDock.Plugin;
@@ -15,24 +16,36 @@ internal sealed record CodexChanges(List<CodexRolloutLines> Rollouts, List<strin
 /// - rollout 기록(%USERPROFILE%\.codex\sessions\YYYY\MM\DD\rollout-*.jsonl): 파일마다 읽은 위치(바이트)를 기억하고 새로 붙은 줄만 읽는다.
 ///   지난 기록 대부분은 .jsonl.zst로 압축돼 있는데 읽지 않는다. 압축본은 7일 넘게 쓰지 않은 스레드이고,
 ///   앱에서 그 스레드를 다시 열면 평문 .jsonl로 풀려서 여기서 읽힌다. 보관한 스레드(archived_sessions)도 읽지 않는다.
-/// - 제목 색인(%USERPROFILE%\.codex\session_index.jsonl): 덧붙기만 하는 파일이라 같은 방식으로 새 줄만 읽는다.
+/// - 제목 색인(%USERPROFILE%\.codex\session_index.jsonl): 같은 방식으로 새 줄만 읽는다.
+/// - 앱의 표시 제목 캐시(%USERPROFILE%\.codex\sqlite\codex.db): 매번 읽기 전용으로 열어 바뀐 로컬 제목을 반영한다.
+///   사용자에게 허용받은 제목 캐시의 id와 표시 제목만 읽는다. 대화·턴 테이블은 조회하지 않는다.
 /// 앱이 쓰고 있는 파일은 잠겨 있어서 읽기·쓰기·삭제 공유 모드로 열어야 앱을 방해하지 않고 읽힌다.
 /// </summary>
 internal sealed class CodexCollector
 {
     private const int ReadBufferSize = 64 * 1024;
 
-    private readonly string _sessionsFolder = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex", "sessions");
+    private readonly string _sessionsFolder;
 
-    private readonly string _indexPath = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex", "session_index.jsonl");
+    private readonly string _indexPath;
+    private readonly string _titleCachePath;
+
+    // 캐시가 바뀔 때만 전달한다. 갱신이 늦은 같은 캐시 값이 방금 색인에 붙은 새 이름을 덮지 않게 한다.
+    private Dictionary<string, string> _lastAppTitles = new();
 
     // 파일마다 다음에 읽을 위치(바이트). 줄바꿈으로 끝난 줄까지만 읽고, 앱이 쓰는 중인 마지막 줄은 다음에 읽는다.
     private readonly Dictionary<string, long> _offsets = new(StringComparer.OrdinalIgnoreCase);
 
     // 첫 사용자 메시지의 제목을 이미 전달한 파일. 이후 메시지는 모으지 않는다.
     private readonly HashSet<string> _filesWithUserTitle = new(StringComparer.OrdinalIgnoreCase);
+
+    public CodexCollector(string? codexHome = null)
+    {
+        codexHome ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
+        _sessionsFolder = Path.Combine(codexHome, "sessions");
+        _indexPath = Path.Combine(codexHome, "session_index.jsonl");
+        _titleCachePath = Path.Combine(codexHome, "sqlite", "codex.db");
+    }
 
     public CodexChanges Collect()
     {
@@ -44,7 +57,63 @@ internal sealed class CodexCollector
             ReadNewLines(_indexPath, changes.IndexLines, keepOnlyUseful: false);
         }
 
+        ReadAppTitles(changes.IndexLines);
         return changes;
+    }
+
+    private void ReadAppTitles(List<string> indexLines)
+    {
+        if (!File.Exists(_titleCachePath))
+        {
+            return;
+        }
+
+        var titles = new Dictionary<string, string>();
+        try
+        {
+            using var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = _titleCachePath,
+                Mode = SqliteOpenMode.ReadOnly,
+                Pooling = false,
+                DefaultTimeout = 1,
+            }.ToString());
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT thread_id, display_title FROM local_thread_catalog WHERE host_id = 'local'";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                if (reader.IsDBNull(0) || reader.IsDBNull(1))
+                {
+                    continue;
+                }
+
+                string id = reader.GetString(0);
+                string title = reader.GetString(1);
+                if (!string.IsNullOrWhiteSpace(id) && !string.IsNullOrWhiteSpace(title))
+                {
+                    titles[id] = title;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException or UnauthorizedAccessException)
+        {
+            // 구버전의 캐시나 형식 변경, 쓰기 중 잠금은 다음에 다시 시도한다.
+            // 기존 제목과 rollout 상태는 계속 쓴다. 오류에 제목이 섞이지 않도록 내용은 기록하지 않는다.
+            return;
+        }
+
+        foreach ((string id, string title) in titles)
+        {
+            if (!_lastAppTitles.TryGetValue(id, out string? previousTitle) || previousTitle != title)
+            {
+                // 기존 제목 반영 경로에 두 필드만 넘긴다. 실제 값은 메모리에만 두고 파일이나 로그에 쓰지 않는다.
+                indexLines.Add(JsonSerializer.Serialize(new { id, thread_name = title }));
+            }
+        }
+
+        _lastAppTitles = titles;
     }
 
     private void ReadRollouts(List<CodexRolloutLines> rollouts, List<string> removedFiles)

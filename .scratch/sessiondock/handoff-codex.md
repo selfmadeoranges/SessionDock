@@ -4,7 +4,7 @@ Claude Code 세션에서 설계하고 티켓 01~04를 끝낸 뒤, Codex 쪽 일�
 
 ## 지금 상태
 
-- master `3aa7159`: 티켓 01~04가 끝났다. 실제 기기에서 확인한 것은 이렇다.
+- master `4f09066`: 티켓 01~04가 끝났다. 실제 기기에서 확인한 것은 이렇다.
   - Claude Code 세션과 Codex 세션이 최근 활동 순으로 섞여 칸을 받고, 하위 세션도 각자 칸을 받는다.
   - Claude: 작업중(분홍, 1초 주기), 입력 필요(노랑, 0.4초 주기), 완료(초록), 중단 3초 뒤 대기가 모두 동작한다. 승인하는 순간 바로 작업중으로 돌아간다.
   - Codex: GPT 배지로 칸에 들어오고 작업중, 완료, 대기가 동작한다. 입력 필요는 표시하지 않는다(승인 대기 신호가 없음).
@@ -76,6 +76,13 @@ Claude가 공통 부분 `SessionBoard.CheckStalledTurns(now)`를 만들었다. �
 - 칸 순서: 칸을 얻은 세션은 시작한 순서(`TrackedSession.StartedAt`)대로 보인다. Codex 스레드의 시작 시각은 `AddCodexThread`가 `session_meta` 시각으로 채운다.
 - 보관·삭제: `CodexCollector`가 사라진 rollout 파일 경로를 `CodexChanges.RemovedFiles`로 넘기고, `SessionBoard.ApplyCodex`의 세 번째 매개변수 `removedFiles`로 받아 그 스레드를 잊는다(칸에서 바로 빠짐). 파일이 다시 나타나면 처음부터 읽혀서 다시 올라온다.
 - 테스트: `SessionBoardCodexTests.cs`에 보관·삭제 테스트 2개를 더했다. 시작 순서에 맞춰 몇몇 테스트의 기대값과 `session_meta` 시각을 고쳤다.
+
+### 참고: 공개 저장소에 올리며 기록을 다시 씀 (2026-11-27)
+
+GitHub 공개 저장소(selfmadeoranges/SessionDock)에 올리기 전에, 사용자 결정으로 master 기록 전체를 다시 썼다. 커밋 작성자 메일을 GitHub noreply 주소로 바꾸고, 테스트 샘플의 회사 프로젝트 폴더 이름을 `SampleApp`으로 바꿨다. 그래서 모든 커밋 해시가 바뀌었다.
+
+- Codex worktree(`SessionDock-codex-c1`, `-c2`, `-codex-title`)는 옛 커밋을 가리킨다. 새 작업은 지금 master에서 새로 시작한다. 옛 커밋 위에서 만든 브랜치를 그대로 합치면 같은 내용의 커밋이 두 벌 생긴다.
+- 이 저장소에서 커밋할 때는 noreply 주소를 쓴다(저장소 설정 `user.email`에 들어 있다). 회사 메일을 쓰지 않는다.
 
 ## 파일 담당
 
